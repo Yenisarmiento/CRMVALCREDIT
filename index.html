@@ -1,0 +1,2124 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>CRM Valcredit · Pagos de Cartera</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%92%B3%3C/text%3E%3C/svg%3E" />
+  <script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/xlsx@0.18.5/dist/xlsx.full.min.js"></script>
+  <script src="config.js"></script>
+  <style>
+    :root{
+      --primario:#0f4c81;
+      --primario-dark:#0a3a64;
+      --secundario:#f5a623;
+      --bg:#f4f6fa;
+      --card:#ffffff;
+      --texto:#1f2937;
+      --texto-suave:#6b7280;
+      --borde:#e5e7eb;
+      --exito:#10b981;
+      --error:#ef4444;
+      --warn:#f59e0b;
+    }
+    *{box-sizing:border-box;margin:0;padding:0}
+    body{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Helvetica,Arial,sans-serif;background:var(--bg);color:var(--texto);font-size:14px;line-height:1.5;min-height:100vh}
+    a{color:var(--primario);text-decoration:none}
+    button{cursor:pointer;font-family:inherit;font-size:14px;border:0;padding:10px 18px;border-radius:8px;background:var(--primario);color:#fff;font-weight:600;transition:all .15s}
+    button:hover{background:var(--primario-dark)}
+    button.secondary{background:#fff;color:var(--primario);border:1px solid var(--borde)}
+    button.secondary:hover{background:#f3f4f6}
+    button.danger{background:var(--error)}
+    button[disabled]{opacity:.55;cursor:not-allowed}
+    input,select,textarea{font-family:inherit;font-size:14px;padding:10px 12px;border:1px solid var(--borde);border-radius:8px;width:100%;background:#fff}
+    input:focus,select:focus,textarea:focus{outline:none;border-color:var(--primario);box-shadow:0 0 0 3px rgba(15,76,129,.12)}
+    label{display:block;font-weight:600;font-size:13px;margin-bottom:6px;color:var(--texto)}
+    .field{margin-bottom:14px}
+    .grid{display:grid;gap:14px}
+    .g2{grid-template-columns:repeat(2,1fr)}
+    .g3{grid-template-columns:repeat(3,1fr)}
+    .g4{grid-template-columns:repeat(4,1fr)}
+    @media(max-width:780px){.g2,.g3,.g4{grid-template-columns:1fr}}
+    .card{background:var(--card);border-radius:12px;box-shadow:0 1px 3px rgba(0,0,0,.06);padding:22px;margin-bottom:18px}
+    .card h2{font-size:16px;margin-bottom:14px;color:var(--primario)}
+    .badge{display:inline-block;padding:3px 9px;border-radius:99px;font-size:11px;font-weight:700;background:#e5e7eb;color:#374151}
+    .badge.ok{background:#d1fae5;color:#065f46}
+    .badge.warn{background:#fef3c7;color:#92400e}
+    .badge.err{background:#fee2e2;color:#991b1b}
+
+    /* Login */
+    #login-screen{display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px}
+    .login-card{background:#fff;border-radius:14px;box-shadow:0 10px 35px rgba(0,0,0,.1);max-width:420px;width:100%;padding:36px}
+    .login-logo{text-align:center;margin-bottom:24px}
+    .login-logo h1{color:var(--primario);font-size:28px;letter-spacing:.5px}
+    .login-logo p{color:var(--texto-suave);font-size:13px;margin-top:4px}
+    .tab-bar{display:flex;border-bottom:1px solid var(--borde);margin-bottom:20px}
+    .tab{flex:1;text-align:center;padding:10px;cursor:pointer;color:var(--texto-suave);font-weight:600;border-bottom:2px solid transparent}
+    .tab.active{color:var(--primario);border-color:var(--primario)}
+
+    /* App layout */
+    #app{display:none;min-height:100vh}
+    .topbar{background:var(--primario);color:#fff;padding:14px 22px;display:flex;align-items:center;justify-content:space-between;box-shadow:0 2px 8px rgba(0,0,0,.08)}
+    .topbar .brand{font-weight:700;font-size:18px;letter-spacing:.5px}
+    .topbar .user{display:flex;align-items:center;gap:14px;font-size:13px}
+    .layout{display:grid;grid-template-columns:230px 1fr;min-height:calc(100vh - 56px)}
+    .sidebar{background:#fff;border-right:1px solid var(--borde);padding:18px 0}
+    .nav-item{padding:11px 22px;cursor:pointer;display:flex;align-items:center;gap:10px;color:var(--texto);font-weight:500;border-left:3px solid transparent}
+    .nav-item:hover{background:#f9fafb}
+    .nav-item.active{background:#eff6ff;color:var(--primario);border-left-color:var(--primario);font-weight:700}
+    .content{padding:24px;overflow-x:auto}
+    @media(max-width:780px){.layout{grid-template-columns:1fr}.sidebar{display:none}}
+
+    /* Dashboard */
+    .kpi{background:#fff;border-radius:12px;padding:18px;box-shadow:0 1px 3px rgba(0,0,0,.06)}
+    .kpi .label{font-size:12px;color:var(--texto-suave);text-transform:uppercase;letter-spacing:.5px;font-weight:600}
+    .kpi .value{font-size:24px;font-weight:700;margin-top:6px;color:var(--primario)}
+    .kpi.alert .value{color:var(--error)}
+    .kpi.warn .value{color:var(--warn)}
+    .kpi.ok .value{color:var(--exito)}
+
+    /* Tablas */
+    table{width:100%;border-collapse:collapse;font-size:13px}
+    th{text-align:left;padding:10px 8px;background:#f9fafb;font-weight:700;color:#374151;border-bottom:1px solid var(--borde);font-size:12px;text-transform:uppercase;letter-spacing:.3px}
+    td{padding:10px 8px;border-bottom:1px solid var(--borde)}
+    tr:hover td{background:#f9fafb}
+    .table-wrap{overflow-x:auto}
+
+    /* Toast */
+    #toast{position:fixed;bottom:24px;right:24px;padding:14px 18px;border-radius:8px;color:#fff;font-weight:600;z-index:9999;display:none;box-shadow:0 4px 14px rgba(0,0,0,.18)}
+    #toast.show{display:block}
+    #toast.ok{background:var(--exito)}
+    #toast.err{background:var(--error)}
+
+    /* Modal */
+    .modal-bg{position:fixed;inset:0;background:rgba(0,0,0,.45);display:none;align-items:center;justify-content:center;z-index:9000;padding:20px}
+    .modal-bg.show{display:flex}
+    .modal{background:#fff;border-radius:12px;max-width:720px;width:100%;max-height:90vh;overflow-y:auto;padding:28px}
+    .modal h3{margin-bottom:16px;color:var(--primario)}
+    .close-x{float:right;background:none;color:var(--texto-suave);font-size:22px;padding:0 6px;font-weight:300}
+    .close-x:hover{background:none;color:var(--texto)}
+
+    .muted{color:var(--texto-suave)}
+    .small{font-size:12px}
+    .row{display:flex;gap:12px;align-items:center;flex-wrap:wrap}
+    .right{margin-left:auto}
+    .err-msg{color:var(--error);font-size:13px;margin-top:8px}
+    .ok-msg{color:var(--exito);font-size:13px;margin-top:8px}
+    .center{text-align:center}
+    .spinner{display:inline-block;width:18px;height:18px;border:2px solid #fff;border-top-color:transparent;border-radius:50%;animation:spin .7s linear infinite;vertical-align:middle}
+    @keyframes spin{to{transform:rotate(360deg)}}
+    img.preview{max-width:100%;max-height:60vh;border-radius:8px;border:1px solid var(--borde)}
+  </style>
+</head>
+<body>
+
+<!-- ========= PANTALLA DE LOGIN ========= -->
+<div id="login-screen">
+  <div class="login-card">
+    <div class="login-logo">
+      <h1 id="brand-title">VALCREDIT</h1>
+      <p>CRM de pagos de cartera</p>
+    </div>
+
+    <div class="tab-bar">
+      <div class="tab active" data-tab="login">Ingresar</div>
+      <div class="tab" data-tab="signup">Crear cuenta</div>
+    </div>
+
+    <!-- Login -->
+    <form id="form-login">
+      <div class="field">
+        <label>Correo del asesor</label>
+        <input type="email" id="login-email" required autocomplete="email" />
+      </div>
+      <div class="field">
+        <label>Contraseña</label>
+        <input type="password" id="login-pass" required autocomplete="current-password" />
+      </div>
+      <button type="submit" id="btn-login" style="width:100%">Ingresar</button>
+      <div id="login-error" class="err-msg"></div>
+    </form>
+
+    <!-- Signup -->
+    <form id="form-signup" style="display:none">
+      <div class="field">
+        <label>Nombre completo</label>
+        <input type="text" id="su-nombre" required />
+      </div>
+      <div class="field">
+        <label>Correo</label>
+        <input type="email" id="su-email" required />
+      </div>
+      <div class="field">
+        <label>Contraseña (mín. 6 caracteres)</label>
+        <input type="password" id="su-pass" required minlength="6" />
+      </div>
+      <button type="submit" id="btn-signup" style="width:100%">Crear cuenta</button>
+      <div id="signup-error" class="err-msg"></div>
+      <div id="signup-ok" class="ok-msg"></div>
+    </form>
+
+    <p class="small muted center" style="margin-top:18px">Acceso restringido a asesores autorizados.</p>
+  </div>
+</div>
+
+<!-- ========= APP PRINCIPAL ========= -->
+<div id="app">
+  <div class="topbar">
+    <div class="brand" id="brand-app">VALCREDIT · CRM Pagos</div>
+    <div class="user">
+      <span id="user-greet">Hola</span>
+      <button class="secondary" onclick="logout()" style="padding:6px 12px;font-size:12px">Salir</button>
+    </div>
+  </div>
+
+  <div class="layout">
+    <nav class="sidebar">
+      <div class="nav-item active" data-view="dashboard">📊 Dashboard</div>
+      <div class="nav-item" data-view="aplicaciones">📋 Aplicaciones de crédito</div>
+      <div class="nav-item" data-view="pagos">💰 Registrar pago</div>
+      <div class="nav-item" data-view="historial">📋 Historial de pagos</div>
+      <div class="nav-item" data-view="clientes">👤 Clientes</div>
+      <div class="nav-item" data-view="sync">🔄 Sincronizar matriz</div>
+    </nav>
+
+    <main class="content" id="view-container"></main>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<!-- Modal genérico -->
+<div class="modal-bg" id="modal">
+  <div class="modal">
+    <button class="close-x" onclick="closeModal()">×</button>
+    <div id="modal-content"></div>
+  </div>
+</div>
+
+<script>
+/* =====================================================
+   APP CRM VALCREDIT
+   ===================================================== */
+// Cargar config desde localStorage si existe (configuración guardada en navegador)
+const savedCfg = (()=>{ try { return JSON.parse(localStorage.getItem('CRM_CONFIG')||'{}'); } catch(e){ return {}; } })();
+const fileCfg = window.CRM_CONFIG || {};
+const cfg = {
+  SUPABASE_URL: savedCfg.SUPABASE_URL || fileCfg.SUPABASE_URL,
+  SUPABASE_ANON_KEY: savedCfg.SUPABASE_ANON_KEY || fileCfg.SUPABASE_ANON_KEY,
+  EMPRESA: fileCfg.EMPRESA || 'VALCREDIT',
+  COLOR_PRIMARIO: fileCfg.COLOR_PRIMARIO || '#0f4c81'
+};
+const cfgValido = cfg.SUPABASE_URL && cfg.SUPABASE_ANON_KEY && !cfg.SUPABASE_URL.includes('TU-PROYECTO');
+const sb = cfgValido ? supabase.createClient(cfg.SUPABASE_URL, cfg.SUPABASE_ANON_KEY) : null;
+
+// Si no hay config válida, mostrar pantalla de setup
+if (!cfgValido) {
+  document.addEventListener('DOMContentLoaded', mostrarSetup);
+}
+
+function mostrarSetup(){
+  document.getElementById('login-screen').style.display = 'none';
+  const div = document.createElement('div');
+  div.id = 'setup-screen';
+  div.style.cssText = 'display:flex;align-items:center;justify-content:center;min-height:100vh;padding:20px;background:var(--bg)';
+  div.innerHTML = `
+    <div class="login-card" style="max-width:520px">
+      <div class="login-logo">
+        <h1>VALCREDIT</h1>
+        <p>Configuración inicial · Solo se hace una vez</p>
+      </div>
+      <p class="muted small" style="margin-bottom:18px">Necesitamos los datos de tu base de datos Supabase. Síguelos:</p>
+      <ol style="font-size:13px;line-height:1.7;margin:0 0 18px 18px;color:var(--texto)">
+        <li>Entra a tu proyecto de Supabase.</li>
+        <li>En el menú izquierdo: <b>Project Settings</b> → <b>API</b>.</li>
+        <li>Copia los dos valores y pégalos abajo:</li>
+      </ol>
+      <form id="form-setup">
+        <div class="field">
+          <label>Project URL</label>
+          <input type="url" id="cfg-url" placeholder="https://anaveywzmmbkftxbrnki.supabase.co" required />
+          <div class="muted small" style="margin-top:4px">Ejemplo: https://abc...supabase.co</div>
+        </div>
+        <div class="field">
+          <label>Clave anon public</label>
+          <textarea id="cfg-key" rows="3" required placeholder="eyJhbGciOiJIUzI1NiIs..." style="font-family:monospace;font-size:11px"></textarea>
+          <div class="muted small" style="margin-top:4px">⚠️ La clave <b>anon</b> (NO la service_role)</div>
+        </div>
+        <button type="submit" style="width:100%">Guardar y continuar</button>
+        <div id="setup-error" class="err-msg"></div>
+      </form>
+    </div>`;
+  document.body.appendChild(div);
+  document.getElementById('form-setup').addEventListener('submit', e=>{
+    e.preventDefault();
+    const url = document.getElementById('cfg-url').value.trim();
+    const key = document.getElementById('cfg-key').value.trim();
+    if(!url.includes('supabase.co')){ document.getElementById('setup-error').textContent='El URL debe contener supabase.co'; return; }
+    if(key.length < 50){ document.getElementById('setup-error').textContent='La clave parece muy corta. Verifica que copiaste la anon key completa.'; return; }
+    localStorage.setItem('CRM_CONFIG', JSON.stringify({ SUPABASE_URL: url, SUPABASE_ANON_KEY: key }));
+    location.reload();
+  });
+}
+
+const $ = (s) => document.querySelector(s);
+const $$ = (s) => document.querySelectorAll(s);
+
+if (cfg.EMPRESA) { $('#brand-title').textContent = cfg.EMPRESA; $('#brand-app').textContent = cfg.EMPRESA + ' · CRM Pagos'; }
+if (cfg.COLOR_PRIMARIO) document.documentElement.style.setProperty('--primario', cfg.COLOR_PRIMARIO);
+
+let currentUser = null;
+let asesorPerfil = null;
+
+/* ========== Helpers ========== */
+function toast(msg, type='ok'){
+  const t = $('#toast');
+  t.textContent = msg;
+  t.className = 'show ' + type;
+  setTimeout(()=>t.classList.remove('show'), 3500);
+}
+function fmt(n){ return new Intl.NumberFormat('es-CO',{style:'currency',currency:'COP',maximumFractionDigits:0}).format(n||0); }
+function fmtDate(d){ if(!d) return '-'; return new Date(d).toLocaleDateString('es-CO'); }
+function openModal(html){ $('#modal-content').innerHTML = html; $('#modal').classList.add('show'); }
+function closeModal(){ $('#modal').classList.remove('show'); }
+
+/* ========== Tabs login/signup ========== */
+$$('.tab').forEach(t=>t.addEventListener('click',()=>{
+  $$('.tab').forEach(x=>x.classList.remove('active'));
+  t.classList.add('active');
+  const which = t.dataset.tab;
+  $('#form-login').style.display = which==='login' ? 'block':'none';
+  $('#form-signup').style.display = which==='signup' ? 'block':'none';
+}));
+
+/* ========== Auth ========== */
+async function checkConfig(){
+  if(!sb){
+    openModal(`<h3>⚠️ Falta configurar Supabase</h3>
+      <p>Edita el archivo <code>config.js</code> y pega tu <b>Project URL</b> y <b>anon key</b> de Supabase.</p>
+      <p class="muted small">Ver paso a paso en <code>GUIA_INSTALACION.md</code>.</p>`);
+    return false;
+  }
+  return true;
+}
+
+$('#form-login').addEventListener('submit', async (e)=>{
+  e.preventDefault();
+  if(!(await checkConfig())) return;
+  const btn = $('#btn-login'); btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Ingresando...';
+  $('#login-error').textContent = '';
+  const email = $('#login-email').value.trim();
+  const pass  = $('#login-pass').value;
+  const { error } = await sb.auth.signInWithPassword({ email, password: pass });
+  btn.disabled = false; btn.textContent = 'Ingresar';
+  if(error){ $('#login-error').textContent = traduceError(error.message); return; }
+  await onLoggedIn();
+});
+
+$('#form-signup').addEventListener('submit', async (e)=>{
+  e.preventDefault();
+  if(!(await checkConfig())) return;
+  const btn = $('#btn-signup'); btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Creando...';
+  $('#signup-error').textContent=''; $('#signup-ok').textContent='';
+  const nombre = $('#su-nombre').value.trim();
+  const email = $('#su-email').value.trim();
+  const pass  = $('#su-pass').value;
+  const { error } = await sb.auth.signUp({ email, password: pass, options:{ data:{ nombre } }});
+  btn.disabled = false; btn.textContent = 'Crear cuenta';
+  if(error){ $('#signup-error').textContent = traduceError(error.message); return; }
+  $('#signup-ok').textContent = 'Cuenta creada. Revisa tu correo si Supabase pidió confirmación, luego ingresa.';
+});
+
+function traduceError(m){
+  const map = {
+    'Invalid login credentials':'Correo o contraseña incorrectos.',
+    'Email not confirmed':'Tu correo no ha sido confirmado.',
+    'User already registered':'Ese correo ya está registrado.'
+  };
+  return map[m] || m;
+}
+
+async function logout(){
+  await sb.auth.signOut();
+  location.reload();
+}
+
+async function onLoggedIn(){
+  const { data: { user } } = await sb.auth.getUser();
+  currentUser = user;
+  // cargar perfil
+  const { data: perfil } = await sb.from('asesores').select('*').eq('id', user.id).single();
+  asesorPerfil = perfil || { nombre: user.email, email: user.email };
+  $('#user-greet').textContent = `Hola, ${asesorPerfil.nombre || user.email}`;
+  $('#login-screen').style.display = 'none';
+  $('#app').style.display = 'block';
+  // Mostrar opciones de admin
+  if (asesorPerfil.rol === 'admin'){
+    document.querySelectorAll('.admin-only').forEach(el => el.style.display = 'flex');
+  }
+  navigate('dashboard');
+}
+
+/* ========== Navegación ========== */
+$$('.nav-item').forEach(n=>n.addEventListener('click',()=>navigate(n.dataset.view)));
+function navigate(view){
+  $$('.nav-item').forEach(n=>n.classList.toggle('active', n.dataset.view===view));
+  const c = $('#view-container');
+  c.innerHTML = '<div class="card center muted">Cargando...</div>';
+  if(view==='dashboard')    return renderDashboard();
+  if(view==='aplicaciones') return renderAplicaciones();
+  if(view==='pagos')        return renderPagos();
+  if(view==='historial')    return renderHistorial();
+  if(view==='clientes')     return renderClientes();
+  if(view==='sync')         return renderSync();
+}
+
+/* ========== Sincronizar matriz desde Excel ========== */
+async function renderSync(){
+  const c = $('#view-container');
+  c.innerHTML = `
+    <div class="card">
+      <h2>🔄 Sincronizar matrices</h2>
+      <p class="muted">Sube las matrices desde Excel. Cada pestaña actualiza una base distinta.</p>
+
+      <div style="display:flex;gap:0;border-bottom:1px solid var(--borde);margin:18px 0 18px">
+        <button id="tab-aplic" class="secondary" style="border-radius:8px 8px 0 0;border-bottom:3px solid var(--primario);background:#eff6ff;color:var(--primario);padding:10px 18px">📋 Aplicaciones de crédito</button>
+        <button id="tab-cart" class="secondary" style="border-radius:8px 8px 0 0;border-bottom:3px solid transparent;background:#fff;color:var(--texto);padding:10px 18px">💰 Matriz de cartera</button>
+      </div>
+
+      <!-- TAB 1: APLICACIONES DE CRÉDITO -->
+      <div id="tab-content-aplic">
+        <p class="muted small">Sube el Excel de <b>aplicaciones de crédito</b>. Actualiza únicamente la tabla <code>creditos</code> en Supabase. Las cuotas existentes NO se tocan.</p>
+
+        <div class="field" style="margin-top:14px">
+          <label>Archivo Excel de aplicaciones de crédito</label>
+          <input type="file" id="sync-file-aplic" accept=".xlsx,.xls" />
+          <div class="muted small" style="margin-top:4px">Formato esperado: hoja "Matriz Cartera" con headers en fila 2 (Id, Fecha_registo, Identificación, NOMBRE COMPLETO, etc.).</div>
+        </div>
+
+        <div class="row">
+          <button id="btn-aplic-preview" class="secondary">Previsualizar</button>
+          <button id="btn-aplic-go" disabled>⚡ Sincronizar aplicaciones</button>
+        </div>
+
+        <div id="aplic-preview" style="margin-top:18px"></div>
+        <div id="aplic-progress" style="margin-top:12px"></div>
+        <div id="aplic-result" style="margin-top:12px"></div>
+      </div>
+
+      <!-- TAB 2: MATRIZ DE CARTERA -->
+      <div id="tab-content-cart" style="display:none">
+        <p class="muted small">Sube el Excel de la <b>matriz de cartera</b> (cuotas). Actualiza únicamente la tabla <code>cuotas</code> en Supabase. Los créditos NO se tocan. Los pagos registrados se mantienen.</p>
+
+        <div class="field" style="margin-top:14px">
+          <label>Archivo Excel de matriz de cartera</label>
+          <input type="file" id="sync-file-cart" accept=".xlsx,.xls" />
+          <div class="muted small" style="margin-top:4px">Formato esperado: hoja "Matriz Cartera" con headers en fila 2 (Id, # Cuota, Fecha de pago, Capital, Aval, Valor Cuota, Cartera recaudada, etc.).</div>
+        </div>
+
+        <div class="row">
+          <button id="btn-cart-preview" class="secondary">Previsualizar</button>
+          <button id="btn-cart-go" disabled>⚡ Sincronizar cartera</button>
+        </div>
+
+        <div id="cart-preview" style="margin-top:18px"></div>
+        <div id="cart-progress" style="margin-top:12px"></div>
+        <div id="cart-result" style="margin-top:12px"></div>
+      </div>
+    </div>
+  `;
+
+  // Switch entre tabs
+  $('#tab-aplic').addEventListener('click', ()=>{
+    $('#tab-content-aplic').style.display = 'block';
+    $('#tab-content-cart').style.display = 'none';
+    $('#tab-aplic').style.borderBottomColor = 'var(--primario)';
+    $('#tab-aplic').style.background = '#eff6ff';
+    $('#tab-aplic').style.color = 'var(--primario)';
+    $('#tab-cart').style.borderBottomColor = 'transparent';
+    $('#tab-cart').style.background = '#fff';
+    $('#tab-cart').style.color = 'var(--texto)';
+  });
+  $('#tab-cart').addEventListener('click', ()=>{
+    $('#tab-content-aplic').style.display = 'none';
+    $('#tab-content-cart').style.display = 'block';
+    $('#tab-cart').style.borderBottomColor = 'var(--primario)';
+    $('#tab-cart').style.background = '#eff6ff';
+    $('#tab-cart').style.color = 'var(--primario)';
+    $('#tab-aplic').style.borderBottomColor = 'transparent';
+    $('#tab-aplic').style.background = '#fff';
+    $('#tab-aplic').style.color = 'var(--texto)';
+  });
+
+  // --- TAB APLICACIONES ---
+  let parsedAplic = null;
+  $('#btn-aplic-preview').addEventListener('click', async ()=>{
+    const file = $('#sync-file-aplic').files[0];
+    if(!file){ toast('Selecciona el archivo','err'); return; }
+    $('#aplic-preview').innerHTML = '<span class="spinner" style="border-color:var(--primario);border-top-color:transparent"></span> Leyendo Excel...';
+    try{
+      parsedAplic = await parseMatriz(file);
+      $('#aplic-preview').innerHTML = `
+        <div class="grid g2">
+          <div class="kpi"><div class="label">Créditos en el Excel</div><div class="value">${parsedAplic.creditos.length}</div></div>
+          <div class="kpi ${parsedAplic.errores.length?'alert':'ok'}"><div class="label">Filas con problemas</div><div class="value">${parsedAplic.errores.length}</div></div>
+        </div>
+        ${parsedAplic.errores.length?`<div class="err-msg" style="margin-top:10px">⚠️ ${parsedAplic.errores.length} filas se ignorarán</div>`:''}
+        <p class="muted small" style="margin-top:10px">Listo. Haz clic en <b>Sincronizar aplicaciones</b> para guardar.</p>`;
+      $('#btn-aplic-go').disabled = parsedAplic.creditos.length === 0;
+    }catch(err){
+      $('#aplic-preview').innerHTML = `<div class="err-msg">❌ ${err.message}</div>`;
+    }
+  });
+  $('#btn-aplic-go').addEventListener('click', async ()=>{
+    if(!parsedAplic) return;
+    $('#btn-aplic-go').disabled = true;
+    $('#btn-aplic-preview').disabled = true;
+    await sincronizarSoloCreditos(parsedAplic);
+    $('#btn-aplic-preview').disabled = false;
+  });
+
+  // --- TAB CARTERA ---
+  let parsedCart = null;
+  $('#btn-cart-preview').addEventListener('click', async ()=>{
+    const file = $('#sync-file-cart').files[0];
+    if(!file){ toast('Selecciona el archivo','err'); return; }
+    $('#cart-preview').innerHTML = '<span class="spinner" style="border-color:var(--primario);border-top-color:transparent"></span> Leyendo Excel...';
+    try{
+      parsedCart = await parseMatriz(file);
+      $('#cart-preview').innerHTML = `
+        <div class="grid g2">
+          <div class="kpi"><div class="label">Cuotas en el Excel</div><div class="value">${parsedCart.cuotas.length}</div></div>
+          <div class="kpi ${parsedCart.errores.length?'alert':'ok'}"><div class="label">Filas con problemas</div><div class="value">${parsedCart.errores.length}</div></div>
+        </div>
+        ${parsedCart.errores.length?`<div class="err-msg" style="margin-top:10px">⚠️ ${parsedCart.errores.length} filas se ignorarán</div>`:''}
+        <p class="muted small" style="margin-top:10px">Listo. Haz clic en <b>Sincronizar cartera</b> para guardar.</p>`;
+      $('#btn-cart-go').disabled = parsedCart.cuotas.length === 0;
+    }catch(err){
+      $('#cart-preview').innerHTML = `<div class="err-msg">❌ ${err.message}</div>`;
+    }
+  });
+  $('#btn-cart-go').addEventListener('click', async ()=>{
+    if(!parsedCart) return;
+    $('#btn-cart-go').disabled = true;
+    $('#btn-cart-preview').disabled = true;
+    await sincronizarSoloCuotas(parsedCart);
+    $('#btn-cart-preview').disabled = false;
+  });
+}
+
+/* Subir SOLO créditos (sin tocar cuotas) */
+async function sincronizarSoloCreditos(data){
+  const log = (msg) => { $('#aplic-progress').innerHTML = `<div>${msg}</div>`; };
+  const result = (msg, type='ok') => { $('#aplic-result').innerHTML = `<div class="${type==='ok'?'ok-msg':'err-msg'}">${msg}</div>`; };
+  try{
+    const BATCH = 100;
+    let nC = 0;
+    for(let i=0;i<data.creditos.length;i+=BATCH){
+      const chunk = data.creditos.slice(i, i+BATCH);
+      log(`Subiendo créditos: ${i+chunk.length} / ${data.creditos.length}...`);
+      const { error } = await sb.from('creditos').upsert(chunk, { onConflict:'id' });
+      if(error) throw new Error(`Créditos: ${error.message}`);
+      nC += chunk.length;
+    }
+    log('');
+    result(`✅ Sincronización exitosa. Se actualizaron ${nC} créditos.`);
+    toast('Aplicaciones sincronizadas','ok');
+  }catch(err){
+    result(`❌ Error: ${err.message}`, 'err');
+    toast('Error al sincronizar','err');
+  }
+}
+
+/* Subir SOLO cuotas (con auto-conciliación, sin tocar créditos) */
+async function sincronizarSoloCuotas(data){
+  const log = (msg) => { $('#cart-progress').innerHTML = `<div>${msg}</div>`; };
+  const result = (msg, type='ok') => { $('#cart-result').innerHTML = `<div class="${type==='ok'?'ok-msg':'err-msg'}">${msg}</div>`; };
+  try{
+    const BATCH = 100;
+
+    // Auto-conciliación: capturar cartera_recaudada actual antes del upsert
+    log('Preparando auto-conciliación...');
+    const creditoIds = [...new Set(data.cuotas.map(c => c.credito_id))];
+    const cuotasAntesMap = {};
+    for(let i=0;i<creditoIds.length;i+=BATCH){
+      const chunk = creditoIds.slice(i, i+BATCH);
+      const { data: rows, error } = await sb.from('cuotas')
+        .select('id, credito_id, numero_cuota, cartera_recaudada')
+        .in('credito_id', chunk);
+      if(error) throw new Error(`Pre-auto-conciliación: ${error.message}`);
+      for(const c of (rows||[])){
+        cuotasAntesMap[`${c.credito_id}-${c.numero_cuota}`] = {
+          id: c.id,
+          cartera_antes: Number(c.cartera_recaudada||0)
+        };
+      }
+    }
+
+    // Upsert cuotas
+    let nQ = 0;
+    for(let i=0;i<data.cuotas.length;i+=BATCH){
+      const chunk = data.cuotas.slice(i, i+BATCH);
+      log(`Subiendo cuotas: ${i+chunk.length} / ${data.cuotas.length}...`);
+      const { error } = await sb.from('cuotas').upsert(chunk, { onConflict:'credito_id,numero_cuota' });
+      if(error) throw new Error(`Cuotas: ${error.message}`);
+      nQ += chunk.length;
+    }
+
+    // Auto-conciliación de pagos
+    log('Verificando pagos a conciliar automáticamente...');
+    const cuotaIdsConciliar = [];
+    for(const cuotaNueva of data.cuotas){
+      const key = `${cuotaNueva.credito_id}-${cuotaNueva.numero_cuota}`;
+      const antes = cuotasAntesMap[key];
+      if(!antes) continue;
+      const newValue = Number(cuotaNueva.cartera_recaudada||0);
+      if(newValue >= antes.cartera_antes && newValue > 0){
+        cuotaIdsConciliar.push(antes.id);
+      }
+    }
+    let nConciliados = 0;
+    if(cuotaIdsConciliar.length > 0){
+      for(let i=0;i<cuotaIdsConciliar.length;i+=BATCH){
+        const chunk = cuotaIdsConciliar.slice(i, i+BATCH);
+        const { data: actualizados, error } = await sb.from('pagos')
+          .update({ estado_pago: 'Conciliado' })
+          .in('cuota_id', chunk)
+          .eq('estado_pago', 'Registrado')
+          .select('id');
+        if(!error) nConciliados += (actualizados||[]).length;
+      }
+    }
+
+    log('');
+    let mensaje = `✅ Sincronización exitosa. Se actualizaron ${nQ} cuotas.`;
+    if(nConciliados > 0){
+      mensaje += ` <br>🔄 <b>${nConciliados} pago(s)</b> marcados automáticamente como <b>Conciliado</b>.`;
+    }
+    result(mensaje);
+    toast('Cartera sincronizada','ok');
+  }catch(err){
+    result(`❌ Error: ${err.message}`, 'err');
+    toast('Error al sincronizar','err');
+  }
+}
+
+/* Lee y parsea el Excel client-side */
+async function parseMatriz(file){
+  const buf = await file.arrayBuffer();
+  const wb = XLSX.read(buf, { type:'array', cellDates:true });
+  const sheetName = wb.SheetNames.find(n => n.toLowerCase().includes('matriz')) || 'Matriz Cartera';
+  const ws = wb.Sheets[sheetName];
+  if(!ws) throw new Error(`No se encontró la hoja "Matriz Cartera" en el Excel`);
+  // El header está en la fila 2 (índice 1) según la matriz de Yeni
+  const rows = XLSX.utils.sheet_to_json(ws, { header:1, range:1, defval:null, raw:true });
+  if(!rows.length) throw new Error('El Excel está vacío');
+  const headers = rows[0];
+
+  const idx = {};
+  ['Id','Fecha_registo','Institución','Tipo_id','Identificación','NOMBRE COMPLETO','Correo','Celular',
+   'Número_orden','Valor_orden','Valor_avalado','Porcentaje_financiar','Porcentaje_cobertura','Valor_aval',
+   'Valor_activacion','Valor_inicial','Número_cuotas','Día_pago','Periodo','Tipo_financiacion','Tiempo_estudio',
+   'Carrera','# Cuota','Fecha de pago','Capital','Aval','Valor Cuota','Mes de cobro','Año de cobro','Estado',
+   'Cartera recaudada (Cuota _ Int C)','Capital Recaudado','Aval Recaudado','Intereses de Mora','Dias de Mora',
+   'Saldos a Favor','Novedad','Fecha de pago Realizado',
+   'Honorarios Recaudados','Honorarios Recaudado','Honorarios','Honorarios de Cobranza',
+   'Entidad','Entidad de pago','Entidad recaudo'
+  ].forEach(h=>{ idx[h] = headers.findIndex(x => (x||'').toString().trim() === h); });
+  // Honorarios: usamos el primer nombre que exista en el Excel
+  const idxHonorarios = ['Honorarios Recaudados','Honorarios Recaudado','Honorarios','Honorarios de Cobranza']
+    .map(h => idx[h]).find(i => i !== undefined && i >= 0);
+  // Entidad: igual, primer nombre que aparezca
+  const idxEntidad = ['Entidad','Entidad de pago','Entidad recaudo']
+    .map(h => idx[h]).find(i => i !== undefined && i >= 0);
+
+  const creditos = new Map();
+  const cuotas = [];
+  const errores = [];
+
+  function v(row, key){ const i = idx[key]; return i>=0 ? row[i] : null; }
+  function asDate(d){
+    if(!d) return null;
+    if(d instanceof Date) return d.toISOString().slice(0,10);
+    if(typeof d === 'number'){ // serial Excel
+      const dt = new Date(Math.round((d - 25569) * 86400 * 1000));
+      return dt.toISOString().slice(0,10);
+    }
+    return String(d).slice(0,10);
+  }
+  function asNum(n){ if(n==null||n==='') return 0; const x=Number(n); return isNaN(x)?0:x; }
+  function asInt(n){ if(n==null||n==='') return null; const x=parseInt(n); return isNaN(x)?null:x; }
+  function asStr(s){ if(s==null) return null; const t = String(s).trim(); return t===''?null:t; }
+
+  rows.slice(1).forEach((r, i)=>{
+    const cid = r[idx['Id']];
+    if(!cid){ return; } // fila vacía
+    if(!creditos.has(cid)){
+      creditos.set(cid, {
+        id: Number(cid),
+        fecha_registro: asDate(v(r,'Fecha_registo')),
+        institucion: asStr(v(r,'Institución')),
+        tipo_id: asStr(v(r,'Tipo_id')),
+        identificacion: asStr(v(r,'Identificación')),
+        nombre_completo: asStr(v(r,'NOMBRE COMPLETO')),
+        correo: asStr(v(r,'Correo')),
+        celular: asStr(v(r,'Celular')),
+        numero_orden: asStr(v(r,'Número_orden')),
+        valor_orden: asNum(v(r,'Valor_orden')),
+        valor_avalado: asNum(v(r,'Valor_avalado')),
+        porcentaje_financiar: asNum(v(r,'Porcentaje_financiar')),
+        porcentaje_cobertura: asNum(v(r,'Porcentaje_cobertura')),
+        valor_aval: asNum(v(r,'Valor_aval')),
+        valor_activacion: asNum(v(r,'Valor_activacion')),
+        valor_inicial: asNum(v(r,'Valor_inicial')),
+        numero_cuotas: asInt(v(r,'Número_cuotas')),
+        dia_pago: asStr(v(r,'Día_pago')),
+        periodo: asStr(v(r,'Periodo')),
+        tipo_financiacion: asStr(v(r,'Tipo_financiacion')),
+        tiempo_estudio: asStr(v(r,'Tiempo_estudio')),
+        carrera: asStr(v(r,'Carrera')),
+        estado: asStr(v(r,'Estado')) || 'Aprobado'
+      });
+    }
+    const numCuota = asInt(v(r,'# Cuota'));
+    if(numCuota){
+      cuotas.push({
+        credito_id: Number(cid),
+        identificacion: asStr(v(r,'Identificación')),
+        nombre_completo: asStr(v(r,'NOMBRE COMPLETO')),
+        numero_cuota: numCuota,
+        fecha_pago: asDate(v(r,'Fecha de pago')),
+        capital: asNum(v(r,'Capital')),
+        aval: asNum(v(r,'Aval')),
+        valor_cuota: asNum(v(r,'Valor Cuota')),
+        mes_cobro: asStr(v(r,'Mes de cobro')),
+        anio_cobro: asStr(v(r,'Año de cobro')),
+        estado_cuota: asStr(v(r,'Estado')),
+        cartera_recaudada: asNum(v(r,'Cartera recaudada (Cuota _ Int C)')),
+        capital_recaudado: asNum(v(r,'Capital Recaudado')),
+        aval_recaudado: asNum(v(r,'Aval Recaudado')),
+        intereses_mora: asNum(v(r,'Intereses de Mora')),
+        honorarios_recaudados: idxHonorarios !== undefined ? asNum(r[idxHonorarios]) : 0,
+        dias_mora: asInt(v(r,'Dias de Mora')) || 0,
+        saldos_favor: asNum(v(r,'Saldos a Favor')),
+        novedad: asStr(v(r,'Novedad')),
+        fecha_pago_realizado: asDate(v(r,'Fecha de pago Realizado')),
+        entidad: idxEntidad !== undefined ? asStr(r[idxEntidad]) : null
+      });
+    }
+  });
+
+  return { creditos: [...creditos.values()], cuotas, errores };
+}
+
+async function sincronizar(data){
+  const log = (msg) => { $('#sync-progress').innerHTML = `<div>${msg}</div>`; };
+  const result = (msg, type='ok') => { $('#sync-result').innerHTML = `<div class="${type==='ok'?'ok-msg':'err-msg'}">${msg}</div>`; };
+  try{
+    const BATCH = 100;
+
+    // ===== AUTO-CONCILIACIÓN (Opción C) =====
+    // Antes del upsert, capturamos el estado actual de cada cuota.
+    // Como el trigger trg_actualizar_cuota ya sumó los pagos de los asesores
+    // a cartera_recaudada, comparar el "antes" vs "después" del upsert nos
+    // dice exactamente si la matriz que sube el analista ya incluye esos pagos.
+    log('Preparando auto-conciliación...');
+    const creditoIds = [...new Set(data.cuotas.map(c => c.credito_id))];
+    const cuotasAntesMap = {}; // key "credito_id-numero_cuota" -> {id, cartera_antes}
+    for(let i=0;i<creditoIds.length;i+=BATCH){
+      const chunk = creditoIds.slice(i, i+BATCH);
+      const { data: rows, error } = await sb.from('cuotas')
+        .select('id, credito_id, numero_cuota, cartera_recaudada')
+        .in('credito_id', chunk);
+      if(error) throw new Error(`Pre-auto-conciliación: ${error.message}`);
+      for(const c of (rows||[])){
+        cuotasAntesMap[`${c.credito_id}-${c.numero_cuota}`] = {
+          id: c.id,
+          cartera_antes: Number(c.cartera_recaudada||0)
+        };
+      }
+    }
+
+    // Upsert créditos
+    let nC = 0;
+    for(let i=0;i<data.creditos.length;i+=BATCH){
+      const chunk = data.creditos.slice(i, i+BATCH);
+      log(`Subiendo créditos: ${i+chunk.length} / ${data.creditos.length}...`);
+      const { error } = await sb.from('creditos').upsert(chunk, { onConflict:'id' });
+      if(error) throw new Error(`Créditos: ${error.message}`);
+      nC += chunk.length;
+    }
+    // Upsert cuotas
+    let nQ = 0;
+    for(let i=0;i<data.cuotas.length;i+=BATCH){
+      const chunk = data.cuotas.slice(i, i+BATCH);
+      log(`Subiendo cuotas: ${i+chunk.length} / ${data.cuotas.length}...`);
+      const { error } = await sb.from('cuotas').upsert(chunk, { onConflict:'credito_id,numero_cuota' });
+      if(error) throw new Error(`Cuotas: ${error.message}`);
+      nQ += chunk.length;
+    }
+
+    // ===== AUTO-CONCILIACIÓN: marcar los pagos que la matriz ya incluyó =====
+    log('Verificando pagos a conciliar automáticamente...');
+    const cuotaIdsConciliar = [];
+    for(const cuotaNueva of data.cuotas){
+      const key = `${cuotaNueva.credito_id}-${cuotaNueva.numero_cuota}`;
+      const antes = cuotasAntesMap[key];
+      if(!antes) continue; // cuota nueva, no podía tener pagos previos
+      const newValue = Number(cuotaNueva.cartera_recaudada||0);
+      // Si la matriz ya tiene un valor >= al que existía (que incluía los pagos
+      // del trigger), entonces el analista ya incluyó esos pagos en la matriz.
+      if(newValue >= antes.cartera_antes && newValue > 0){
+        cuotaIdsConciliar.push(antes.id);
+      }
+    }
+
+    let nConciliados = 0;
+    if(cuotaIdsConciliar.length > 0){
+      for(let i=0;i<cuotaIdsConciliar.length;i+=BATCH){
+        const chunk = cuotaIdsConciliar.slice(i, i+BATCH);
+        const { data: actualizados, error } = await sb.from('pagos')
+          .update({ estado_pago: 'Conciliado' })
+          .in('cuota_id', chunk)
+          .eq('estado_pago', 'Registrado')
+          .select('id');
+        if(error){
+          console.warn('Auto-conciliación parcial:', error.message);
+        } else {
+          nConciliados += (actualizados||[]).length;
+        }
+      }
+    }
+
+    log('');
+    let mensaje = `✅ Sincronización exitosa. Se actualizaron ${nC} créditos y ${nQ} cuotas.`;
+    if(nConciliados > 0){
+      mensaje += ` <br>🔄 <b>${nConciliados} pago(s)</b> de los asesores se marcaron automáticamente como <b>Conciliado</b> porque ya están reflejados en tu matriz.`;
+    } else if(cuotaIdsConciliar.length === 0) {
+      mensaje += ` <br><span class="muted small">No había pagos pendientes por conciliar.</span>`;
+    } else {
+      mensaje += ` <br><span class="muted small">No se conciliaron pagos automáticamente: la matriz no incluye los pagos registrados en la app desde la última sincronización.</span>`;
+    }
+    result(mensaje);
+    toast('Matriz sincronizada','ok');
+  }catch(err){
+    result(`❌ Error: ${err.message}`, 'err');
+    toast('Error al sincronizar','err');
+  }
+}
+
+/* ========== Helpers de estilo Dashboard ========== */
+const DASH_CSS = `
+<style>
+  .dash-wrap{background:#f8fafc;border-radius:20px;padding:18px;color:#1f2937}
+  .dash-header{display:flex;justify-content:space-between;align-items:center;margin-bottom:16px;flex-wrap:wrap;gap:10px}
+  .dash-title{font-size:20px;font-weight:600;color:#0F4C81}
+  .dash-sub{font-size:11px;color:#64748b;margin-top:2px}
+  .dash-grid-2{display:grid;grid-template-columns:repeat(2,1fr);gap:10px;margin-bottom:10px}
+  .dash-grid-3{display:grid;grid-template-columns:repeat(3,1fr);gap:10px;margin-bottom:10px}
+  .dash-grid-5{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-bottom:10px}
+  @media(max-width:780px){.dash-grid-2,.dash-grid-3,.dash-grid-5{grid-template-columns:1fr}}
+  .kpi-grad{border-radius:14px;padding:12px 14px;position:relative;overflow:hidden;border:1px solid rgba(0,0,0,0.06)}
+  .kpi-grad.kpi-blue{background:linear-gradient(135deg,rgba(96,165,250,0.20),rgba(30,64,175,0.20));border-color:rgba(30,64,175,0.25);color:#0F4C81}
+  .kpi-grad.kpi-green{background:linear-gradient(135deg,rgba(52,211,153,0.20),rgba(4,120,87,0.20));border-color:rgba(4,120,87,0.25);color:#065f46}
+  .kpi-grad.kpi-deepblue{background:linear-gradient(135deg,rgba(96,165,250,0.20),rgba(30,58,138,0.20));border-color:rgba(30,58,138,0.25);color:#1e3a8a}
+  .kpi-grad.kpi-teal{background:linear-gradient(135deg,rgba(45,212,191,0.20),rgba(15,118,110,0.20));border-color:rgba(15,118,110,0.25);color:#0f766e}
+  .kpi-grad.kpi-red{background:linear-gradient(135deg,rgba(248,113,113,0.20),rgba(153,27,27,0.20));border-color:rgba(153,27,27,0.25);color:#991b1b}
+  .kpi-grad.kpi-indigo{background:linear-gradient(135deg,rgba(129,140,248,0.20),rgba(55,48,163,0.20));border-color:rgba(55,48,163,0.25);color:#3730a3}
+  .kpi-grad.kpi-purple{background:linear-gradient(135deg,rgba(192,132,252,0.20),rgba(107,33,168,0.20));border-color:rgba(107,33,168,0.25);color:#6b21a8}
+  .kpi-grad.kpi-amber{background:linear-gradient(135deg,rgba(251,191,36,0.20),rgba(180,83,9,0.20));border-color:rgba(180,83,9,0.25);color:#92400e}
+  .kpi-grad.kpi-emerald{background:linear-gradient(135deg,rgba(110,231,183,0.20),rgba(4,120,87,0.20));border-color:rgba(4,120,87,0.25);color:#065f46}
+  .kpi-grad.kpi-sky{background:linear-gradient(135deg,rgba(147,197,253,0.20),rgba(30,64,175,0.20));border-color:rgba(30,64,175,0.25);color:#1e40af}
+  .kpi-grad.kpi-slate{background:linear-gradient(135deg,rgba(148,163,184,0.20),rgba(51,65,85,0.20));border-color:rgba(51,65,85,0.25);color:#334155}
+  .kpi-row{display:flex;justify-content:space-between;align-items:center;margin-bottom:8px}
+  .kpi-label{font-size:10px;font-weight:600;letter-spacing:.3px;text-transform:uppercase}
+  .kpi-icon{background:rgba(255,255,255,0.45);width:26px;height:26px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:13px}
+  .kpi-val{font-size:18px;font-weight:600;margin-bottom:2px;color:#1f2937}
+  .kpi-note{font-size:10px;color:#64748b}
+  .kpi-bar{height:3px;background:rgba(0,0,0,0.06);border-radius:2px;overflow:hidden;margin-top:5px}
+  .kpi-bar > div{height:100%;border-radius:2px;background:currentColor;opacity:.7}
+  .dash-card{background:#fff;border:1px solid #e2e8f0;border-radius:14px;padding:14px 16px;margin-bottom:10px}
+  .dash-card h3{font-size:14px;font-weight:600;color:#0F4C81;margin-bottom:4px}
+  .dash-card .h-sub{font-size:11px;color:#64748b;margin-bottom:10px}
+  .bucket{border-radius:12px;padding:10px 12px}
+  .bucket .b-lbl{font-size:10px;font-weight:600;text-transform:uppercase}
+  .bucket .b-val{font-size:13px;font-weight:600;color:#1f2937;margin-top:4px}
+  .bucket .b-pct{font-size:12px;font-weight:600;margin-top:4px}
+  .bucket .b-bar{flex:1;height:3px;background:rgba(0,0,0,0.06);border-radius:2px;overflow:hidden}
+  .bucket .b-note{font-size:10px;color:#94a3b8;margin-top:3px}
+  .alert-row{display:flex;justify-content:space-between;align-items:center;padding:9px 12px;border-radius:10px;margin-bottom:6px}
+  .alert-row .av{width:32px;height:32px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-weight:600;font-size:11px;color:#fff}
+  .est-table{width:100%;font-size:13px;border-collapse:collapse}
+  .est-table th{text-align:left;padding:8px;font-weight:600;color:#64748b;font-size:11px;text-transform:uppercase;border-bottom:1px solid #e2e8f0}
+  .est-table td{padding:10px 8px;border-bottom:1px solid #f1f5f9}
+  .est-table tr.total td{background:#f8fafc;font-weight:600;border-top:1px solid #e2e8f0}
+  .badge-est{padding:2px 10px;border-radius:999px;font-size:11px;font-weight:500}
+  .dash-pill{background:#fff;border:1px solid #e2e8f0;padding:6px 12px;border-radius:999px;font-size:12px;color:#1f2937}
+</style>
+`;
+
+function dashHeader(titulo, subtitulo){
+  return `<div class="dash-header">
+    <div>
+      <div class="dash-title">${titulo}</div>
+      <div class="dash-sub">${subtitulo}</div>
+    </div>
+    <div style="display:flex;gap:8px">
+      <select class="dash-pill"><option>Periodo: Todos</option><option>2026-1</option><option>2026-1-N3</option></select>
+      <select class="dash-pill"><option>Entidad: Todas</option><option>Valcredit</option><option>SIGA</option><option>Universidad</option></select>
+    </div>
+  </div>`;
+}
+
+function fmtMoney(n){ return '$ ' + new Intl.NumberFormat('es-CO').format(Math.round(n||0)); }
+
+/* ========== Dashboard de Cartera ========== */
+async function renderDashboard(){
+  const c = $('#view-container');
+  c.innerHTML = DASH_CSS + `<div class="dash-wrap">
+    ${dashHeader('Cartera y recaudo', 'Estado de la cartera, mora y pagos por cobrar')}
+    <div id="dash-content"><div class="dash-card center muted">Cargando datos...</div></div>
+  </div>`;
+
+  try {
+    const [creditosResp, cuotasResp] = await Promise.all([
+      sb.from('creditos').select('id,estado,valor_inicial,numero_orden,nombre_completo,identificacion,institucion').range(0, 9999),
+      sb.from('cuotas').select('credito_id,numero_cuota,fecha_pago,valor_cuota,capital,aval,cartera_recaudada,capital_recaudado,aval_recaudado,intereses_mora,honorarios_recaudados,novedad,nombre_completo,identificacion').range(0, 9999)
+    ]);
+    if(creditosResp.error) throw new Error('Créditos: '+creditosResp.error.message);
+    if(cuotasResp.error) throw new Error('Cuotas: '+cuotasResp.error.message);
+    const creditos = creditosResp.data || [];
+    const cuotas = cuotasResp.data || [];
+    console.log(`[Dashboard] créditos: ${creditos.length} · cuotas: ${cuotas.length}`);
+    if(creditos.length === 0) {
+      $('#dash-content').innerHTML = '<div class="dash-card center muted">⚠️ No hay créditos cargados en la base de datos. Sube la matriz para ver los indicadores.</div>';
+      return;
+    }
+
+    // === CÁLCULOS ===
+    const aprobados = creditos.filter(x => x.estado === 'Aprobado');
+    const idsAprob = new Set(aprobados.map(x => String(x.id)));
+    const cuotasAprob = cuotas.filter(q => idsAprob.has(String(q.credito_id)));
+
+    // Valor desembolsado = sum valor_cuota de cuotas de aprobados
+    const valorDesembolsado = cuotasAprob.reduce((s,q)=>s+Number(q.valor_cuota||0),0);
+    const capitalDesemb = cuotasAprob.reduce((s,q)=>s+Number(q.capital||0),0);
+    const avalDesemb = cuotasAprob.reduce((s,q)=>s+Number(q.aval||0),0);
+
+    // Total recaudado de TODAS las cuotas
+    const totalRecaudado = cuotas.reduce((s,q)=>s+Number(q.cartera_recaudada||0),0);
+    const totCapitalRec = cuotas.reduce((s,q)=>s+Number(q.capital_recaudado||0),0);
+    const totAvalRec = cuotas.reduce((s,q)=>s+Number(q.aval_recaudado||0),0);
+    const totIntMora = cuotas.reduce((s,q)=>s+Number(q.intereses_mora||0),0);
+    const totHonorarios = cuotas.reduce((s,q)=>s+Number(q.honorarios_recaudados||0),0);
+
+    // Cartera vencida
+    const hoy = new Date(); hoy.setHours(0,0,0,0);
+    const vencidas = cuotas.filter(q => q.fecha_pago && new Date(q.fecha_pago) < hoy && Number(q.cartera_recaudada||0) < Number(q.valor_cuota||0));
+    const carteraVencida = vencidas.reduce((s,q)=>s+(Number(q.valor_cuota||0)-Number(q.cartera_recaudada||0)),0);
+    const capitalVencido = vencidas.reduce((s,q)=>s+Math.max(0,Number(q.capital||0)-Number(q.capital_recaudado||0)),0);
+    const avalVencido = vencidas.reduce((s,q)=>s+Math.max(0,Number(q.aval||0)-Number(q.aval_recaudado||0)),0);
+    const creditosEnMora = new Set(vencidas.map(q => String(q.credito_id))).size;
+
+    // Tasa de recaudo a la fecha
+    const cuotasAFecha = cuotas.filter(q => q.fecha_pago && new Date(q.fecha_pago) < hoy);
+    const esperadoAFecha = cuotasAFecha.reduce((s,q)=>s+Number(q.valor_cuota||0),0);
+    const recaudadoAFecha = cuotasAFecha.reduce((s,q)=>s+Number(q.cartera_recaudada||0),0);
+    const tasaRecaudo = esperadoAFecha > 0 ? (recaudadoAFecha/esperadoAFecha*100) : 0;
+
+    // Sub-estados de aprobados: cuotas con novedad por crédito
+    const cuotasPorCred = {};
+    cuotas.forEach(q => {
+      const k = String(q.credito_id);
+      if(!cuotasPorCred[k]) cuotasPorCred[k] = [];
+      cuotasPorCred[k].push(q);
+    });
+    let nActivos=0, nFinalizados=0, nAnulados=0;
+    aprobados.forEach(cr => {
+      const qs = cuotasPorCred[String(cr.id)] || [];
+      if(qs.length > 0 && qs.every(q => q.novedad === 'Anulado')) nAnulados++;
+      else if(qs.some(q => q.novedad === 'Credito Finalizado')) nFinalizados++;
+      else nActivos++;
+    });
+
+    // Buckets de mora
+    const buckets = [
+      {lbl:'1-30 D', lo:1, hi:30, cls:'kpi-amber'},
+      {lbl:'31-60 D', lo:31, hi:60, cls:'bucket-orange'},
+      {lbl:'61-90 D', lo:61, hi:90, cls:'bucket-red'},
+      {lbl:'91-120 D', lo:91, hi:120, cls:'bucket-dark'},
+      {lbl:'+120 D', lo:121, hi:999999, cls:'bucket-darker'}
+    ];
+    const bucketData = buckets.map(b => {
+      const sub = vencidas.filter(q => {
+        const dias = Math.floor((hoy - new Date(q.fecha_pago))/86400000);
+        return dias >= b.lo && dias <= b.hi;
+      });
+      const saldo = sub.reduce((s,q)=>s+(Number(q.valor_cuota||0)-Number(q.cartera_recaudada||0)),0);
+      const pct = carteraVencida > 0 ? (saldo/carteraVencida*100) : 0;
+      return {...b, saldo, nCuotas: sub.length, pct};
+    });
+
+    // Estudiantes en mora (top 5)
+    const moraPorCredito = {};
+    vencidas.forEach(q => {
+      const k = String(q.credito_id);
+      const dias = Math.floor((hoy - new Date(q.fecha_pago))/86400000);
+      if(!moraPorCredito[k]) moraPorCredito[k] = {credito_id:k,nombre:q.nombre_completo,identificacion:q.identificacion,saldo:0,dias:0,cuotas:0};
+      moraPorCredito[k].saldo += Number(q.valor_cuota||0)-Number(q.cartera_recaudada||0);
+      moraPorCredito[k].dias = Math.max(moraPorCredito[k].dias, dias);
+      moraPorCredito[k].cuotas++;
+    });
+    aprobados.forEach(cr => {
+      if(moraPorCredito[String(cr.id)]){
+        moraPorCredito[String(cr.id)].institucion = cr.institucion;
+        moraPorCredito[String(cr.id)].nombre = moraPorCredito[String(cr.id)].nombre || cr.nombre_completo;
+      }
+    });
+    const topMora = Object.values(moraPorCredito).sort((a,b)=>b.dias-a.dias).slice(0,5);
+
+    // === RENDER ===
+    const colorMora = (dias)=>{
+      if(dias > 120) return {bg:'#7f1d1d',light:'#fef2f2',av:'linear-gradient(135deg,#F87171,#7f1d1d)'};
+      if(dias > 90) return {bg:'#dc2626',light:'#fef2f2',av:'linear-gradient(135deg,#FCA5A5,#dc2626)'};
+      if(dias > 60) return {bg:'#ef4444',light:'#fef2f2',av:'linear-gradient(135deg,#F87171,#ef4444)'};
+      if(dias > 30) return {bg:'#f97316',light:'#fff7ed',av:'linear-gradient(135deg,#FED7AA,#9A3412)'};
+      return {bg:'#f59e0b',light:'#fffbeb',av:'linear-gradient(135deg,#FCD34D,#B45309)'};
+    };
+    const colorBucket = (i)=>{
+      const cols = [
+        {bg:'rgba(251,191,36,0.30)',br:'#FDE68A',bar:'#f59e0b',txt:'#b45309'},
+        {bg:'rgba(249,115,22,0.30)',br:'#FED7AA',bar:'#f97316',txt:'#9a3412'},
+        {bg:'rgba(239,68,68,0.30)',br:'#FECACA',bar:'#ef4444',txt:'#991b1b'},
+        {bg:'rgba(220,38,38,0.35)',br:'#FCA5A5',bar:'#dc2626',txt:'#7f1d1d'},
+        {bg:'rgba(127,29,29,0.40)',br:'#F87171',bar:'#7f1d1d',txt:'#450a0a'}
+      ];
+      return cols[i];
+    };
+
+    const initials = (n)=>{
+      const parts = (n||'').trim().split(/\s+/);
+      if(parts.length >= 2) return (parts[0][0]+parts[1][0]).toUpperCase();
+      return (parts[0]||'?').slice(0,2).toUpperCase();
+    };
+
+    const html = `
+      <div class="dash-grid-2">
+        <div class="kpi-grad kpi-blue">
+          <div class="kpi-row"><span class="kpi-label">Valor desembolsado</span><div class="kpi-icon">💵</div></div>
+          <div class="kpi-val">${fmtMoney(valorDesembolsado)}</div>
+          <div class="kpi-note">Suma valor_cuota · ${aprobados.length} créditos aprobados</div>
+        </div>
+        <div class="kpi-grad kpi-green">
+          <div class="kpi-row"><span class="kpi-label">Total recaudado</span><div class="kpi-icon">📈</div></div>
+          <div class="kpi-val">${fmtMoney(totalRecaudado)}</div>
+          <div class="kpi-note">${valorDesembolsado>0?((totalRecaudado/valorDesembolsado)*100).toFixed(1):0}% del valor desembolsado</div>
+        </div>
+      </div>
+
+      <div class="dash-grid-2">
+        <div class="kpi-grad kpi-deepblue">
+          <div class="kpi-row"><span class="kpi-label">Capital desembolsado</span><div class="kpi-icon">💰</div></div>
+          <div class="kpi-val">${fmtMoney(capitalDesemb)}</div>
+          <div class="kpi-bar"><div style="width:${valorDesembolsado>0?(capitalDesemb/valorDesembolsado*100).toFixed(1):0}%"></div></div>
+          <div class="kpi-note">${valorDesembolsado>0?((capitalDesemb/valorDesembolsado)*100).toFixed(1):0}% del valor desembolsado</div>
+        </div>
+        <div class="kpi-grad kpi-teal">
+          <div class="kpi-row"><span class="kpi-label">Aval desembolsado</span><div class="kpi-icon">🛡️</div></div>
+          <div class="kpi-val">${fmtMoney(avalDesemb)}</div>
+          <div class="kpi-bar"><div style="width:${valorDesembolsado>0?(avalDesemb/valorDesembolsado*100).toFixed(1):0}%"></div></div>
+          <div class="kpi-note">${valorDesembolsado>0?((avalDesemb/valorDesembolsado)*100).toFixed(1):0}% del valor desembolsado</div>
+        </div>
+      </div>
+
+      <div class="dash-grid-3">
+        <div class="kpi-grad kpi-red">
+          <div class="kpi-row"><span class="kpi-label">Cartera vencida</span><div class="kpi-icon">⚠️</div></div>
+          <div class="kpi-val">${fmtMoney(carteraVencida)}</div>
+          <div class="kpi-note">${vencidas.length} cuotas · ${creditosEnMora} créditos</div>
+        </div>
+        <div class="kpi-grad kpi-indigo">
+          <div class="kpi-row"><span class="kpi-label">Capital vencido</span><div class="kpi-icon">💎</div></div>
+          <div class="kpi-val">${fmtMoney(capitalVencido)}</div>
+          <div class="kpi-bar"><div style="width:${carteraVencida>0?(capitalVencido/carteraVencida*100).toFixed(1):0}%"></div></div>
+          <div class="kpi-note">${carteraVencida>0?(capitalVencido/carteraVencida*100).toFixed(1):0}% de la cartera vencida</div>
+        </div>
+        <div class="kpi-grad kpi-purple">
+          <div class="kpi-row"><span class="kpi-label">Aval vencido</span><div class="kpi-icon">🛡️</div></div>
+          <div class="kpi-val">${fmtMoney(avalVencido)}</div>
+          <div class="kpi-bar"><div style="width:${carteraVencida>0?(avalVencido/carteraVencida*100).toFixed(1):0}%"></div></div>
+          <div class="kpi-note">${carteraVencida>0?(avalVencido/carteraVencida*100).toFixed(1):0}% de la cartera vencida</div>
+        </div>
+      </div>
+
+      <div class="kpi-grad kpi-amber" style="margin-bottom:10px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div>
+            <div class="kpi-label">Tasa de recaudo a la fecha</div>
+            <div style="font-size:20px;font-weight:600;margin-top:3px">${tasaRecaudo.toFixed(1)}%</div>
+            <div class="kpi-note">recaudado / esperado a hoy (${fmtMoney(recaudadoAFecha)} / ${fmtMoney(esperadoAFecha)})</div>
+          </div>
+          <div style="background:rgba(255,255,255,0.45);width:38px;height:38px;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:18px">🎯</div>
+        </div>
+      </div>
+
+      <div style="margin-bottom:10px">
+        <h3 style="font-size:13px;color:#0F4C81;margin-bottom:8px;font-weight:600">Créditos aprobados — desglose por estado</h3>
+        <div class="dash-grid-3">
+          <div class="kpi-grad kpi-emerald">
+            <div class="kpi-row"><span class="kpi-label">Activos</span><div class="kpi-icon">✓</div></div>
+            <div style="font-size:22px;font-weight:600;line-height:1;color:#065f46">${nActivos}</div>
+            <div class="kpi-note" style="margin-top:3px">créditos en cobro</div>
+          </div>
+          <div class="kpi-grad kpi-sky">
+            <div class="kpi-row"><span class="kpi-label">Finalizados</span><div class="kpi-icon">🏁</div></div>
+            <div style="font-size:22px;font-weight:600;line-height:1;color:#1e40af">${nFinalizados}</div>
+            <div class="kpi-note" style="margin-top:3px">crédito pagado completo</div>
+          </div>
+          <div class="kpi-grad kpi-slate">
+            <div class="kpi-row"><span class="kpi-label">Anulados</span><div class="kpi-icon">🚫</div></div>
+            <div style="font-size:22px;font-weight:600;line-height:1;color:#334155">${nAnulados}</div>
+            <div class="kpi-note" style="margin-top:3px">todas las cuotas anuladas</div>
+          </div>
+        </div>
+      </div>
+
+      <div class="dash-card">
+        <h3>Composición del recaudo</h3>
+        <div class="h-sub">Total ${fmtMoney(totalRecaudado)} · desde tus datos reales</div>
+        <div style="display:grid;grid-template-columns:160px 1fr;gap:20px;align-items:center">
+          <div style="position:relative;width:160px;height:160px"><canvas id="dash-donut"></canvas></div>
+          <div style="display:flex;flex-direction:column;gap:8px;font-size:13px">
+            <div style="display:flex;justify-content:space-between"><span style="color:#475569"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#3b82f6;margin-right:8px"></span>Capital</span><span style="font-weight:600">${fmtMoney(totCapitalRec)} · ${totalRecaudado>0?((totCapitalRec/totalRecaudado)*100).toFixed(1):0}%</span></div>
+            <div style="display:flex;justify-content:space-between"><span style="color:#475569"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#10b981;margin-right:8px"></span>Aval</span><span style="font-weight:600">${fmtMoney(totAvalRec)} · ${totalRecaudado>0?((totAvalRec/totalRecaudado)*100).toFixed(1):0}%</span></div>
+            <div style="display:flex;justify-content:space-between"><span style="color:#475569"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#f59e0b;margin-right:8px"></span>Intereses mora</span><span style="font-weight:600">${fmtMoney(totIntMora)} · ${totalRecaudado>0?((totIntMora/totalRecaudado)*100).toFixed(1):0}%</span></div>
+            <div style="display:flex;justify-content:space-between"><span style="color:#475569"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#a78bfa;margin-right:8px"></span>Honorarios</span><span style="font-weight:600">${fmtMoney(totHonorarios)} · ${totalRecaudado>0?((totHonorarios/totalRecaudado)*100).toFixed(1):0}%</span></div>
+          </div>
+        </div>
+      </div>
+
+      <h3 style="font-size:14px;color:#0F4C81;margin-bottom:10px;margin-top:18px">Cartera vencida por días de mora</h3>
+      <div class="dash-grid-5">
+        ${bucketData.map((b,i)=>{const c=colorBucket(i);return `
+          <div class="bucket" style="background:${c.bg};border:1px solid ${c.br}">
+            <div class="b-lbl" style="color:${c.txt}">${b.lbl}</div>
+            <div class="b-val">${fmtMoney(b.saldo)}</div>
+            <div style="display:flex;align-items:center;gap:6px;margin-top:5px">
+              <div class="b-pct" style="color:${c.txt}">${b.pct.toFixed(1)}%</div>
+              <div class="b-bar"><div style="width:${b.pct.toFixed(1)}%;height:100%;background:${c.bar}"></div></div>
+            </div>
+            <div class="b-note">${b.nCuotas} cuota${b.nCuotas!==1?'s':''} vencida${b.nCuotas!==1?'s':''}</div>
+          </div>`;}).join('')}
+      </div>
+
+      <div class="dash-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+          <div><h3 style="margin:0">Alertas · estudiantes en mora</h3><div class="h-sub" style="margin:0">Top 5 ordenado por días de mora</div></div>
+          <span style="background:linear-gradient(135deg,#F87171,#991B1B);color:#fff;padding:4px 12px;border-radius:999px;font-size:11px;font-weight:600">⚠ ${Object.keys(moraPorCredito).length} estudiantes</span>
+        </div>
+        ${topMora.length === 0 ? '<div class="muted center small">No hay estudiantes en mora</div>' :
+          topMora.map(m=>{const c=colorMora(m.dias);return `
+            <div class="alert-row" style="background:linear-gradient(90deg,${c.light},#fff);border-left:3px solid ${c.bg}">
+              <div style="display:flex;align-items:center;gap:10px">
+                <div class="av" style="background:${c.av}">${initials(m.nombre)}</div>
+                <div>
+                  <div style="font-size:13px;color:#1f2937;font-weight:600">${m.nombre||'-'}</div>
+                  <div style="font-size:11px;color:#64748b">CC ${m.identificacion||'-'}${m.institucion?' · '+m.institucion:''}</div>
+                </div>
+              </div>
+              <div style="display:flex;gap:14px;align-items:center">
+                <div style="text-align:right"><div style="font-size:10px;color:#94a3b8;text-transform:uppercase">Saldo mora</div><div style="font-size:13px;font-weight:600;color:#dc2626">${fmtMoney(m.saldo)}</div></div>
+                <div style="text-align:right"><div style="font-size:10px;color:#94a3b8;text-transform:uppercase">Días</div><div style="font-size:13px;font-weight:600">${m.dias}</div></div>
+                <div style="text-align:right"><div style="font-size:10px;color:#94a3b8;text-transform:uppercase">Cuotas</div><div style="font-size:13px;font-weight:600">${m.cuotas}</div></div>
+              </div>
+            </div>`;}).join('')
+        }
+      </div>
+    `;
+    $('#dash-content').innerHTML = html;
+
+    // Donut chart
+    new Chart($('#dash-donut'),{
+      type:'doughnut',
+      data:{labels:['Capital','Aval','Intereses','Honorarios'],datasets:[{data:[totCapitalRec,totAvalRec,totIntMora,totHonorarios],backgroundColor:['#3b82f6','#10b981','#f59e0b','#a78bfa'],borderWidth:0}]},
+      options:{responsive:true,maintainAspectRatio:false,cutout:'70%',plugins:{legend:{display:false}}}
+    });
+  } catch(err){
+    $('#dash-content').innerHTML = `<div class="dash-card err-msg">❌ Error cargando el dashboard: ${err.message}</div>`;
+  }
+}
+
+/* ========== Dashboard de Aplicaciones de crédito ========== */
+let _aplData = null;
+let _aplChart = null;
+let _aplTopFiltro = ''; // filtro de estado para el Top 10 carreras
+
+async function renderAplicaciones(){
+  const c = $('#view-container');
+  c.innerHTML = DASH_CSS + `<div class="dash-wrap">
+    <div class="dash-header">
+      <div>
+        <div class="dash-title">Aplicaciones de crédito 📋</div>
+        <div class="dash-sub">Análisis del proceso de solicitud y aprobación</div>
+      </div>
+      <div style="display:flex;gap:8px">
+        <select id="apl-f-periodo" class="dash-pill"><option value="">Periodo: Todos</option></select>
+        <select id="apl-f-estado" class="dash-pill"><option value="">Estado: Todos</option></select>
+      </div>
+    </div>
+    <div id="apl-content"><div class="dash-card center muted">Cargando datos...</div></div>
+  </div>`;
+
+  try {
+    const { data: creditos, error, count } = await sb.from('creditos').select('estado,numero_orden,fecha_registro,carrera,periodo', {count:'exact'}).range(0, 9999);
+    if(error) throw error;
+    _aplData = creditos || [];
+    const estadosUnicos = [...new Set(_aplData.map(c=>c.estado).filter(Boolean))];
+    console.log(`[Aplicaciones] Tabla 'creditos' → filas: ${_aplData.length} · count exact: ${count}`);
+    console.log(`[Aplicaciones] Estados únicos:`, estadosUnicos);
+
+    if(_aplData.length === 0) {
+      $('#apl-content').innerHTML = '<div class="dash-card center muted">⚠️ La tabla <b>creditos</b> está vacía en Supabase. Sube la matriz primero.</div>';
+      return;
+    }
+
+    // Poblar selects de filtros
+    const periodos = [...new Set(_aplData.map(c=>c.periodo).filter(Boolean))].sort();
+    const estadosAll = [...new Set(_aplData.map(c=>c.estado).filter(Boolean))].sort();
+    const selP = $('#apl-f-periodo');
+    const selE = $('#apl-f-estado');
+    periodos.forEach(p => { const o=document.createElement('option'); o.value=p; o.textContent=p; selP.appendChild(o); });
+    estadosAll.forEach(e => { const o=document.createElement('option'); o.value=e; o.textContent=e; selE.appendChild(o); });
+
+    // Listeners de filtros (Y FUNCIONAN)
+    selP.addEventListener('change', renderAplicacionesContent);
+    selE.addEventListener('change', renderAplicacionesContent);
+
+    renderAplicacionesContent();
+  } catch(err){
+    $('#apl-content').innerHTML = `<div class="dash-card err-msg">❌ Error cargando aplicaciones: ${err.message}</div>`;
+  }
+}
+
+function renderAplicacionesContent(){
+  const fP = $('#apl-f-periodo')?.value || '';
+  const fE = $('#apl-f-estado')?.value || '';
+  const todos = (_aplData||[]).filter(c => (!fP || c.periodo===fP) && (!fE || c.estado===fE));
+
+  // Definir estados "positivos" (aprobados/al día) y "negativos" (rechazados/vencidos)
+  // Para adaptarse a cualquier conjunto de estados que tenga la BD
+  const ESTADOS_POSITIVOS = ['Aprobado','Pendiente pago','Al día','Cerrado'];
+  const ESTADOS_NEGATIVOS = ['Rechazado por políticas','Vencida','Vencido','Desiste','Retracto','Anulado'];
+
+  // Totales
+  const totalAplicaciones = todos.length;
+  const unicas = new Set(todos.map(c=>c.numero_orden)).size;
+  const positivosUnicos = new Set(todos.filter(c=>ESTADOS_POSITIVOS.includes(c.estado)).map(c=>c.numero_orden)).size;
+  // Tasa de aprobación: solo Aprobado + Pendiente pago / total únicas
+  const aprobadosUnicos = new Set(todos.filter(c=>c.estado==='Aprobado').map(c=>c.numero_orden)).size;
+  const pendientesPagoUnicos = new Set(todos.filter(c=>c.estado==='Pendiente pago').map(c=>c.numero_orden)).size;
+  const tasaAprob = unicas > 0 ? ((aprobadosUnicos+pendientesPagoUnicos)/unicas*100) : 0;
+
+  // Por estado (agrupa por cualquier estado que tenga la BD)
+  const estados = {};
+  todos.forEach(c => {
+    const e = c.estado || '(sin estado)';
+    if(!estados[e]) estados[e] = {filas:0,ordenes:new Set()};
+    estados[e].filas++;
+    estados[e].ordenes.add(c.numero_orden);
+  });
+  const estadosArr = Object.entries(estados).map(([k,v])=>({estado:k,unicas:v.ordenes.size,filas:v.filas})).sort((a,b)=>b.unicas-a.unicas);
+
+  // Por mes — agrupar por TODOS los estados encontrados (dinámico)
+  const porMes = {};
+  const parseMonth = (s)=>{
+    if(!s) return '';
+    s = String(s).split(' ')[0];
+    if(s.includes('/')){const [d,m,y]=s.split('/');return `${y}-${m.padStart(2,'0')}`;}
+    return s.slice(0,7);
+  };
+  // Top 5 estados por volumen para mostrar como series
+  const estadosTop = estadosArr.slice(0,5).map(e=>e.estado);
+  todos.forEach(c => {
+    const k = parseMonth(c.fecha_registro);
+    if(!k) return;
+    if(!porMes[k]) { porMes[k] = {total:0}; estadosTop.forEach(e=>porMes[k][e]=0); }
+    porMes[k].total++;
+    if(estadosTop.includes(c.estado)) porMes[k][c.estado]++;
+  });
+  const mesesKeys = Object.keys(porMes).sort().slice(-12);
+
+  // Top 10 carreras — con filtro de estado seleccionable
+  // Si _aplTopFiltro está vacío, cuenta TODAS las aplicaciones únicas.
+  // Si tiene un estado, cuenta SOLO aplicaciones con ese estado.
+  const carrerasTotal = {};
+  const carrerasPositivos = {};
+  todos.forEach(c => {
+    const carr = c.carrera || '(sin definir)';
+    // Si hay filtro de estado para el Top, solo cuenta esa carrera si coincide
+    if(_aplTopFiltro && c.estado !== _aplTopFiltro) return;
+    if(!carrerasTotal[carr]) carrerasTotal[carr] = new Set();
+    carrerasTotal[carr].add(c.numero_orden);
+    if(ESTADOS_POSITIVOS.includes(c.estado)){
+      if(!carrerasPositivos[carr]) carrerasPositivos[carr] = new Set();
+      carrerasPositivos[carr].add(c.numero_orden);
+    }
+  });
+  const topCarreras = Object.entries(carrerasTotal)
+    .map(([k,v])=>({carrera:k,total:v.size,aprob:(carrerasPositivos[k]||new Set()).size}))
+    .sort((a,b)=>b.total-a.total).slice(0,10);
+  const maxTotal = topCarreras.length ? topCarreras[0].total : 1;
+  // Lista de estados disponibles para el dropdown del Top
+  const estadosDisponiblesTop = [...new Set((_aplData||[]).map(c=>c.estado).filter(Boolean))].sort();
+
+  // Por periodo (todas las aplicaciones únicas, no solo aprobados)
+  const periodosTotal = {};
+  const periodosPositivos = {};
+  todos.forEach(c => {
+    const p = c.periodo || '(sin definir)';
+    if(!periodosTotal[p]) periodosTotal[p] = new Set();
+    periodosTotal[p].add(c.numero_orden);
+    if(ESTADOS_POSITIVOS.includes(c.estado)){
+      if(!periodosPositivos[p]) periodosPositivos[p] = new Set();
+      periodosPositivos[p].add(c.numero_orden);
+    }
+  });
+  const periodosArr = Object.entries(periodosTotal).map(([p,t])=>({periodo:p,total:t.size,aprob:(periodosPositivos[p]||new Set()).size})).sort((a,b)=>b.total-a.total);
+
+  // Color por estado — dinámico según el tipo de estado
+  const estadoColor = (e)=>{
+    const ePositivos = ['Aprobado','Al día','Pendiente pago','Cerrado'];
+    const eNegativos = ['Rechazado por políticas','Vencida','Vencido','Anulado'];
+    const eNeutral = ['Por vencer','Desiste','Retracto'];
+    if(ePositivos.includes(e)) return {bg:'#10b98122',fg:'#065f46',c:'#10b981'};
+    if(eNegativos.includes(e)) return {bg:'#ef444422',fg:'#991b1b',c:'#ef4444'};
+    if(eNeutral.includes(e)) return {bg:'#fbbf2422',fg:'#92400e',c:'#fbbf24'};
+    return {bg:'#a78bfa22',fg:'#5b21b6',c:'#a78bfa'};
+  };
+
+  const html = `
+    <div class="dash-grid-3">
+      <div class="kpi-grad kpi-blue">
+        <div class="kpi-row"><span class="kpi-label">Total pasos</span><div class="kpi-icon">📄</div></div>
+        <div style="font-size:22px;font-weight:600;margin-bottom:2px;color:#1e3a8a">${totalAplicaciones}</div>
+        <div class="kpi-note">filas en la matriz · todos los movimientos por # orden</div>
+      </div>
+      <div class="kpi-grad kpi-purple">
+        <div class="kpi-row"><span class="kpi-label">Aplicaciones únicas</span><div class="kpi-icon">🪪</div></div>
+        <div style="font-size:22px;font-weight:600;margin-bottom:2px;color:#6b21a8">${unicas}</div>
+        <div class="kpi-note">por # de orden de matrícula distinto</div>
+      </div>
+      <div class="kpi-grad kpi-green">
+        <div class="kpi-row"><span class="kpi-label">Tasa de aprobación</span><div class="kpi-icon">👍</div></div>
+        <div style="font-size:22px;font-weight:600;margin-bottom:2px;color:#065f46">${tasaAprob.toFixed(1)}%</div>
+        <div class="kpi-bar"><div style="width:${tasaAprob.toFixed(1)}%"></div></div>
+        <div class="kpi-note">(${aprobadosUnicos} aprobado + ${pendientesPagoUnicos} pendiente pago) / ${unicas} únicas</div>
+      </div>
+    </div>
+
+    <div class="dash-card">
+      <h3>Distribución por estado</h3>
+      <div class="h-sub">Aplicaciones únicas (por # orden) y total de pasos</div>
+      <table class="est-table">
+        <thead><tr><th>Estado</th><th style="text-align:right">Únicas</th><th style="text-align:right">Pasos</th><th style="text-align:right">%</th></tr></thead>
+        <tbody>
+          ${estadosArr.map(e=>{const c=estadoColor(e.estado);return `<tr>
+            <td><span class="badge-est" style="background:${c.bg};color:${c.fg}">● ${e.estado}</span></td>
+            <td style="text-align:right;font-weight:600">${e.unicas}</td>
+            <td style="text-align:right;color:#64748b">${e.filas}</td>
+            <td style="text-align:right;color:#64748b">${unicas>0?(e.unicas/unicas*100).toFixed(1):0}%</td>
+          </tr>`;}).join('')}
+          <tr class="total"><td>TOTAL</td><td style="text-align:right">${unicas}</td><td style="text-align:right">${totalAplicaciones}</td><td style="text-align:right;color:#94a3b8">100%</td></tr>
+        </tbody>
+      </table>
+    </div>
+
+    <div class="dash-card">
+      <h3>Tendencia mensual</h3>
+      <div class="h-sub">Total de pasos por mes según estado · cuenta filas (no únicos)</div>
+      <div style="position:relative;width:100%;height:220px"><canvas id="apl-trend"></canvas></div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px">
+      <div class="dash-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px">
+          <h3 style="margin:0">Top 10 carreras</h3>
+          <select onchange="_aplTopFiltro=this.value;renderAplicacionesContent()" style="background:#fff;border:1px solid #e2e8f0;color:#1f2937;padding:5px 10px;border-radius:999px;font-size:11px;min-width:130px">
+            <option value="" ${_aplTopFiltro===''?'selected':''}>Todos los estados</option>
+            ${estadosDisponiblesTop.map(e=>`<option value="${e}" ${_aplTopFiltro===e?'selected':''}>${e}</option>`).join('')}
+          </select>
+        </div>
+        <div class="h-sub">aplicaciones únicas por carrera (de mayor a menor volumen)${_aplTopFiltro?` · filtrado: <b style="color:#0F4C81">${_aplTopFiltro}</b>`:''}</div>
+        ${topCarreras.length === 0 ? '<div class="muted small">Sin datos de carrera con ese filtro</div>' : topCarreras.map(t=>`
+          <div style="margin-bottom:8px">
+            <div style="display:flex;justify-content:space-between;font-size:12px;margin-bottom:3px">
+              <span style="color:#1f2937">${(t.carrera||'').length>40?t.carrera.slice(0,40)+'…':t.carrera}</span><span style="font-weight:600">${t.total}</span>
+            </div>
+            <div style="height:5px;background:#f1f5f9;border-radius:2px;overflow:hidden"><div style="width:${maxTotal>0?(t.total/maxTotal*100):0}%;height:100%;background:#3b82f6"></div></div>
+            <div style="font-size:10px;color:#94a3b8;margin-top:3px">${t.aprob} en estado positivo · ${t.total>0?(t.aprob/t.total*100).toFixed(1):0}%</div>
+          </div>
+        `).join('')}
+      </div>
+      <div class="dash-card">
+        <h3>Por periodo académico</h3>
+        <div class="h-sub">aplicaciones únicas por periodo</div>
+        ${periodosArr.length === 0 ? '<div class="muted small">Sin datos de periodo</div>' : periodosArr.map(p=>`
+          <div style="padding:9px 12px;background:#f8fafc;border-radius:10px;margin-bottom:6px">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px">
+              <div style="font-size:12px;color:#1f2937;font-weight:600">${p.periodo}</div>
+              <div style="font-size:16px;font-weight:600;color:#3b82f6">${p.total}</div>
+            </div>
+            <div style="height:4px;background:#fff;border-radius:2px;overflow:hidden;border:1px solid #e2e8f0"><div style="width:100%;height:100%;background:#3b82f6"></div></div>
+            <div style="font-size:10px;color:#94a3b8;margin-top:3px">${p.aprob} en estado positivo · ${p.total>0?(p.aprob/p.total*100).toFixed(1):0}%</div>
+          </div>
+        `).join('')}
+      </div>
+    </div>
+  `;
+  $('#apl-content').innerHTML = html;
+
+  // Destruir chart anterior si existe (para re-render al filtrar)
+  if(_aplChart){ try{ _aplChart.destroy(); }catch(e){} }
+  // Datasets dinámicos según los estados encontrados (top 5 más comunes)
+  const colorByEstado = {};
+  estadosTop.forEach((e,i) => {
+    colorByEstado[e] = estadoColor(e).c;
+  });
+  const datasets = [
+    {label:'Total',data:mesesKeys.map(k=>porMes[k].total),borderColor:'#3b82f6',backgroundColor:'rgba(59,130,246,0.1)',tension:0.3,fill:true,pointRadius:4}
+  ];
+  estadosTop.forEach((est,i) => {
+    datasets.push({
+      label: est,
+      data: mesesKeys.map(k=>porMes[k][est]||0),
+      borderColor: colorByEstado[est],
+      tension: 0.3,
+      pointRadius: 3,
+      borderDash: i >= 2 ? [4,4] : []
+    });
+  });
+  _aplChart = new Chart($('#apl-trend'),{
+    type:'line',
+    data:{ labels: mesesKeys, datasets: datasets },
+    options:{responsive:true,maintainAspectRatio:false,plugins:{legend:{display:true,position:'top',labels:{font:{size:11},boxWidth:14}}}}
+  });
+}
+
+/* ========== Registrar pago ========== */
+async function renderPagos(){
+  const c = $('#view-container');
+  c.innerHTML = `
+    <div class="card">
+      <h2>💰 Registrar nuevo pago</h2>
+      <form id="form-pago">
+
+        <!-- Paso 1: Identificación -->
+        <div class="grid g2">
+          <div class="field">
+            <label>Cédula del estudiante *</label>
+            <input type="text" id="p-cedula" placeholder="Escribe la cédula y presiona Enter o Buscar" autocomplete="off" />
+            <div class="muted small" style="margin-top:4px">También puedes buscar por nombre.</div>
+          </div>
+          <div class="field">
+            <label>&nbsp;</label>
+            <button type="button" class="secondary" id="btn-buscar-cedula" style="width:100%">🔍 Buscar créditos del estudiante</button>
+          </div>
+        </div>
+
+        <!-- Paso 2: Selección de crédito (orden de matrícula) -->
+        <div class="field" id="p-creditos-wrap" style="display:none">
+          <label>Crédito / Orden de matrícula a abonar *</label>
+          <select id="p-credito-id" required>
+            <option value="">— Selecciona la orden de matrícula —</option>
+          </select>
+          <div class="muted small" id="p-credito-info" style="margin-top:4px"></div>
+          <input type="hidden" id="p-cliente-nombre" />
+          <input type="hidden" id="p-cliente-id" />
+          <input type="hidden" id="p-numero-orden" />
+        </div>
+
+        <!-- Paso 3: Cuota y fecha -->
+        <div class="grid g2">
+          <div class="field">
+            <label>Cuota a pagar (número) *</label>
+            <select id="p-cuota" required>
+              <option value="">— Selecciona —</option>
+            </select>
+            <div class="muted small" id="p-cuota-info" style="margin-top:4px"></div>
+          </div>
+          <div class="field">
+            <label>Fecha del pago *</label>
+            <input type="date" id="p-fecha" required />
+          </div>
+        </div>
+
+        <!-- Desglose recaudado -->
+        <h3 style="margin-top:20px;margin-bottom:8px;font-size:14px;color:var(--primario);border-bottom:1px solid var(--borde);padding-bottom:6px">Desglose del pago recaudado</h3>
+        <div class="grid g4">
+          <div class="field">
+            <label>Capital recaudado</label>
+            <input type="number" id="p-capital" min="0" step="any" value="0" />
+          </div>
+          <div class="field">
+            <label>Aval recaudado</label>
+            <input type="number" id="p-aval-rec" min="0" step="any" value="0" />
+          </div>
+          <div class="field">
+            <label>Interés recaudado</label>
+            <input type="number" id="p-interes" min="0" step="any" value="0" />
+          </div>
+          <div class="field">
+            <label>Honorarios recaudados</label>
+            <input type="number" id="p-honorarios" min="0" step="any" value="0" />
+          </div>
+        </div>
+        <div class="field">
+          <label>Total recaudado *</label>
+          <input type="number" id="p-valor" required min="1" step="any" style="font-weight:700;font-size:16px;background:#f9fafb" readonly />
+          <div class="muted small">Se calcula automáticamente: Capital + Aval + Interés + Honorarios. Si necesitas cambiarlo, edita los desgloses.</div>
+        </div>
+
+        <!-- Medio y entidad -->
+        <h3 style="margin-top:20px;margin-bottom:8px;font-size:14px;color:var(--primario);border-bottom:1px solid var(--borde);padding-bottom:6px">¿Cómo y dónde pagó?</h3>
+        <div class="grid g2">
+          <div class="field">
+            <label>Medio de pago *</label>
+            <select id="p-medio" required>
+              <option>Transferencia bancaria</option>
+              <option>PSE</option>
+              <option>Efectivo</option>
+              <option>Consignación</option>
+              <option>Tarjeta crédito/débito</option>
+              <option>Otro</option>
+            </select>
+          </div>
+          <div class="field">
+            <label>Entidad a la que pagó *</label>
+            <select id="p-entidad" required>
+              <option value="Valcredit">Valcredit</option>
+              <option value="SIGA">Pago por SIGA</option>
+              <option value="Universidad">Transferencia bancaria a la universidad</option>
+            </select>
+          </div>
+        </div>
+        <div class="field">
+          <label>Referencia / # transacción</label>
+          <input type="text" id="p-ref" placeholder="Opcional" />
+        </div>
+
+        <!-- Observaciones y comprobante -->
+        <div class="field">
+          <label>Observaciones</label>
+          <textarea id="p-obs" rows="2" placeholder="Opcional"></textarea>
+        </div>
+        <div class="field">
+          <label>Comprobante de pago (imagen o PDF)</label>
+          <input type="file" id="p-archivo" accept="image/*,application/pdf" />
+          <div class="muted small">Tamaño máximo recomendado: 5 MB</div>
+        </div>
+
+        <div class="row">
+          <button type="submit" id="btn-guardar-pago">Guardar pago</button>
+          <button type="button" class="secondary" id="btn-limpiar-pago">Limpiar</button>
+        </div>
+        <div id="pago-msg"></div>
+      </form>
+    </div>
+  `;
+  $('#p-fecha').valueAsDate = new Date();
+
+  let creditosCache = [];   // créditos del estudiante encontrados
+  let cuotasCache = [];     // cuotas del crédito seleccionado
+
+  // Auto-calc total
+  const recalcular = ()=>{
+    const c = Number($('#p-capital').value)||0;
+    const a = Number($('#p-aval-rec').value)||0;
+    const i = Number($('#p-interes').value)||0;
+    const h = Number($('#p-honorarios').value)||0;
+    $('#p-valor').value = (c+a+i+h).toFixed(2).replace(/\.00$/,'');
+  };
+  ['p-capital','p-aval-rec','p-interes','p-honorarios'].forEach(id=>{
+    $('#'+id).addEventListener('input', recalcular);
+  });
+
+  // Limpiar
+  $('#btn-limpiar-pago').addEventListener('click', ()=>{
+    $('#form-pago').reset();
+    $('#p-creditos-wrap').style.display = 'none';
+    $('#p-credito-id').innerHTML = '<option value="">— Selecciona la orden de matrícula —</option>';
+    $('#p-credito-info').textContent = '';
+    $('#p-numero-orden').value = '';
+    $('#p-cuota').innerHTML = '<option value="">— Selecciona —</option>';
+    $('#p-cuota-info').textContent = '';
+    $('#p-fecha').valueAsDate = new Date();
+    creditosCache = []; cuotasCache = [];
+    recalcular();
+  });
+
+  // PASO 1: buscar créditos por cédula o nombre
+  async function buscarPorCedula(){
+    const q = $('#p-cedula').value.trim();
+    if(!q){ toast('Escribe la cédula o el nombre','err'); return; }
+    const btn = $('#btn-buscar-cedula');
+    btn.disabled = true; btn.innerHTML = '<span class="spinner" style="border-color:var(--primario);border-top-color:transparent"></span> Buscando...';
+    try {
+      const { data, error } = await sb.from('creditos')
+        .select('id,identificacion,nombre_completo,institucion,valor_inicial,numero_cuotas,numero_orden,estado,carrera')
+        .or(`identificacion.ilike.%${q}%,nombre_completo.ilike.%${q}%,numero_orden.ilike.%${q}%`)
+        .order('fecha_registro', { ascending: false })
+        .limit(50);
+      if(error) throw error;
+      creditosCache = data || [];
+      const sel = $('#p-credito-id');
+      const wrap = $('#p-creditos-wrap');
+      if(!creditosCache.length){
+        sel.innerHTML = '<option value="">No se encontraron créditos</option>';
+        wrap.style.display = 'block';
+        $('#p-credito-info').textContent = 'Sin resultados. Verifica la cédula.';
+        return;
+      }
+      // Mostrar dropdown
+      sel.innerHTML = '<option value="">— Selecciona la orden de matrícula —</option>' +
+        creditosCache.map(c => {
+          const lab = `Orden ${c.numero_orden||'—'} · ${c.nombre_completo||''} · ${c.institucion||''} · ${fmt(c.valor_inicial)} · ${c.numero_cuotas||0} cuotas`;
+          return `<option value="${c.id}">${lab}</option>`;
+        }).join('');
+      wrap.style.display = 'block';
+      $('#p-credito-info').textContent = `${creditosCache.length} crédito(s) encontrado(s). Selecciona cuál estás abonando.`;
+      // Si solo hay uno, autoseleccionarlo
+      if(creditosCache.length === 1){
+        sel.value = creditosCache[0].id;
+        sel.dispatchEvent(new Event('change'));
+      }
+    } catch(err) {
+      $('#p-credito-info').innerHTML = `<span class="err-msg">Error: ${err.message}</span>`;
+    } finally {
+      btn.disabled = false; btn.innerHTML = '🔍 Buscar créditos del estudiante';
+    }
+  }
+
+  $('#btn-buscar-cedula').addEventListener('click', buscarPorCedula);
+  $('#p-cedula').addEventListener('keydown', (e)=>{ if(e.key==='Enter'){ e.preventDefault(); buscarPorCedula(); } });
+
+  // PASO 2: al seleccionar el crédito, cargar las cuotas
+  $('#p-credito-id').addEventListener('change', async (e)=>{
+    const id = e.target.value;
+    if(!id){ $('#p-cuota').innerHTML = '<option value="">— Selecciona —</option>'; $('#p-cuota-info').textContent=''; return; }
+    const c = creditosCache.find(x => String(x.id) === String(id));
+    if(c){
+      $('#p-cliente-nombre').value = c.nombre_completo || '';
+      $('#p-cliente-id').value = c.identificacion || '';
+      $('#p-numero-orden').value = c.numero_orden || '';
+      $('#p-credito-info').textContent = `${c.nombre_completo} · ${c.institucion||''} · Valor inicial: ${fmt(c.valor_inicial)} · ${c.numero_cuotas||0} cuotas · Orden ${c.numero_orden||'—'}`;
+    }
+    // Cargar cuotas
+    const { data: cuotas } = await sb.from('cuotas')
+      .select('id,numero_cuota,fecha_pago,valor_cuota,capital,aval,cartera_recaudada,estado_cuota')
+      .eq('credito_id', id).order('numero_cuota');
+    cuotasCache = cuotas || [];
+    const sel = $('#p-cuota');
+    sel.innerHTML = '<option value="">— Selecciona —</option>' +
+      cuotasCache.map(q => `<option value="${q.id}">${q.numero_cuota}</option>`).join('');
+    $('#p-cuota-info').textContent = `${cuotasCache.length} cuota(s) disponibles.`;
+  });
+
+  // PASO 3: al seleccionar la cuota, mostrar info y prellenar capital/aval
+  $('#p-cuota').addEventListener('change', (e)=>{
+    const id = e.target.value;
+    if(!id){ $('#p-cuota-info').textContent = cuotasCache.length+' cuota(s) disponibles.'; return; }
+    const q = cuotasCache.find(x => String(x.id) === String(id));
+    if(!q) return;
+    const pendiente = Number(q.valor_cuota||0) - Number(q.cartera_recaudada||0);
+    $('#p-cuota-info').innerHTML = `Cuota #${q.numero_cuota} · vence <b>${fmtDate(q.fecha_pago)}</b> · valor original <b>${fmt(q.valor_cuota)}</b> · ${pendiente>0?'pendiente <b style="color:var(--error)">'+fmt(pendiente)+'</b>':'<b style="color:var(--exito)">PAGADA</b>'}`;
+    // Pre-llenar capital y aval con los valores del plan
+    $('#p-capital').value = q.capital || 0;
+    $('#p-aval-rec').value = q.aval || 0;
+    $('#p-interes').value = 0;
+    $('#p-honorarios').value = 0;
+    recalcular();
+  });
+
+  // Submit
+  $('#form-pago').addEventListener('submit', async (e)=>{
+    e.preventDefault();
+    const btn = $('#btn-guardar-pago');
+    btn.disabled = true; btn.innerHTML = '<span class="spinner"></span> Guardando...';
+    $('#pago-msg').innerHTML = '';
+    try{
+      const credito_id = $('#p-credito-id').value;
+      if(!credito_id){ throw new Error('Debes seleccionar la orden de matrícula'); }
+      const cuotaIdSel = $('#p-cuota').value;
+      if(!cuotaIdSel){ throw new Error('Debes seleccionar la cuota que se está pagando'); }
+      const cuotaObj = cuotasCache.find(x => String(x.id) === String(cuotaIdSel));
+      const archivo = $('#p-archivo').files[0];
+      let comprobante_url = null;
+
+      if(archivo){
+        if(archivo.size > 10*1024*1024) throw new Error('El archivo es mayor a 10 MB');
+        const ext = archivo.name.split('.').pop();
+        const path = `pagos/${currentUser.id}/${Date.now()}_${Math.random().toString(36).slice(2,8)}.${ext}`;
+        const { error: upErr } = await sb.storage.from('comprobantes').upload(path, archivo, { upsert:false });
+        if(upErr) throw upErr;
+        const { data: pub } = sb.storage.from('comprobantes').getPublicUrl(path);
+        comprobante_url = pub.publicUrl;
+      }
+
+      const totalRecaudado = Number($('#p-valor').value);
+      if(!totalRecaudado || totalRecaudado <= 0) throw new Error('El total recaudado debe ser mayor a 0');
+
+      const payload = {
+        credito_id: Number(credito_id),
+        cuota_id: Number(cuotaIdSel),
+        identificacion: $('#p-cliente-id').value,
+        nombre_cliente: $('#p-cliente-nombre').value,
+        numero_cuota: cuotaObj ? cuotaObj.numero_cuota : null,
+        numero_orden: $('#p-numero-orden').value || null,
+        fecha_pago: $('#p-fecha').value,
+        valor_pagado: totalRecaudado,
+        capital_recaudado: Number($('#p-capital').value)||0,
+        aval_recaudado: Number($('#p-aval-rec').value)||0,
+        interes_recaudado: Number($('#p-interes').value)||0,
+        honorarios_recaudados: Number($('#p-honorarios').value)||0,
+        medio_pago: $('#p-medio').value,
+        entidad_pago: $('#p-entidad').value,
+        referencia: $('#p-ref').value || null,
+        observaciones: $('#p-obs').value || null,
+        comprobante_url,
+        asesor_id: currentUser.id,
+        asesor_nombre: asesorPerfil.nombre || currentUser.email
+      };
+      const { error } = await sb.from('pagos').insert(payload);
+      if(error) throw error;
+      toast('✅ Pago registrado correctamente','ok');
+      $('#btn-limpiar-pago').click();
+    }catch(err){
+      $('#pago-msg').innerHTML = `<div class="err-msg">❌ ${err.message}</div>`;
+      toast('Error: '+err.message,'err');
+    }finally{
+      btn.disabled = false; btn.textContent = 'Guardar pago';
+    }
+  });
+}
+
+/* ========== Historial de pagos ========== */
+async function renderHistorial(){
+  const c = $('#view-container');
+  c.innerHTML = `
+    <div class="card">
+      <div class="row" style="margin-bottom:14px">
+        <h2 style="margin:0">📋 Historial de pagos</h2>
+        <input type="text" id="h-buscar" placeholder="Buscar por cliente, cédula u orden..." style="max-width:300px" class="right" />
+      </div>
+
+      <!-- Filtros para descarga del analista -->
+      <div class="row" style="margin-bottom:14px;gap:8px;align-items:flex-end;flex-wrap:wrap">
+        <div class="field" style="margin:0;min-width:140px">
+          <label class="small">Desde</label>
+          <input type="date" id="h-desde" />
+        </div>
+        <div class="field" style="margin:0;min-width:140px">
+          <label class="small">Hasta</label>
+          <input type="date" id="h-hasta" />
+        </div>
+        <div class="field" style="margin:0;min-width:160px">
+          <label class="small">Estado</label>
+          <select id="h-estado">
+            <option value="">Todos</option>
+            <option value="Registrado">Registrado (sin conciliar)</option>
+            <option value="Conciliado">Conciliado en matriz</option>
+            <option value="Rechazado">Rechazado</option>
+          </select>
+        </div>
+        <button class="secondary" onclick="exportarPagos('matriz')" title="Formato compatible con la matriz del analista">📥 Exportar para matriz</button>
+        <button class="secondary" onclick="exportarPagos('xlsx')">⬇ Excel completo</button>
+        <button class="secondary" onclick="exportarPagos('csv')">⬇ CSV</button>
+        <button class="secondary" onclick="marcarMasivoConciliados()" title="Marca todos los pagos visibles que estén en estado Registrado como Conciliados">✓ Conciliar todos los filtrados</button>
+      </div>
+      <p class="muted small" style="margin-bottom:10px">
+        💡 <b>Para el analista:</b> después de subir la matriz, los pagos que ya quedaron reflejados en ella se marcan <b>automáticamente</b> como Conciliado.
+        Si necesitas reconciliar a mano un grupo, filtra por fechas y estado "Registrado" y usa <b>"✓ Conciliar todos los filtrados"</b>.
+      </p>
+
+      <div class="table-wrap"><table>
+        <thead><tr>
+          <th>Fecha</th><th>Cliente</th><th>Orden</th><th>Cuota</th><th>Total</th><th>Medio</th><th>Entidad</th><th>Asesor</th><th>Estado</th><th>Comp.</th><th></th>
+        </tr></thead>
+        <tbody id="h-tbody"><tr><td colspan="11" class="muted center">Cargando...</td></tr></tbody>
+      </table></div>
+    </div>`;
+
+  let pagos = [];
+  async function cargar(){
+    const { data, error } = await sb.from('pagos').select('*').order('fecha_pago',{ascending:false}).order('id',{ascending:false}).limit(500);
+    if(error){ $('#h-tbody').innerHTML = `<tr><td colspan="11" class="err-msg">${error.message}</td></tr>`; return; }
+    pagos = data||[];
+    aplicarFiltros();
+  }
+  function badgeEstado(estado){
+    const e = estado || 'Registrado';
+    if(e==='Conciliado') return '<span class="badge ok">Conciliado</span>';
+    if(e==='Rechazado')  return '<span class="badge err">Rechazado</span>';
+    if(e==='Verificado') return '<span class="badge ok">Verificado</span>';
+    return '<span class="badge warn">Registrado</span>';
+  }
+  function pintar(arr){
+    if(!arr.length){ $('#h-tbody').innerHTML = '<tr><td colspan="11" class="muted center">Sin pagos en el filtro</td></tr>'; return; }
+    $('#h-tbody').innerHTML = arr.map(p=>{
+      const estado = p.estado_pago || 'Registrado';
+      const accion = estado === 'Conciliado'
+        ? `<button class="secondary" style="padding:4px 10px;font-size:11px" onclick="cambiarEstadoPago(${p.id},'Registrado')">↩ Reabrir</button>`
+        : `<button class="secondary" style="padding:4px 10px;font-size:11px" onclick="cambiarEstadoPago(${p.id},'Conciliado')">✓ Conciliado</button>`;
+      return `<tr>
+        <td>${fmtDate(p.fecha_pago)}</td>
+        <td><b>${p.nombre_cliente||'-'}</b><div class="muted small">${p.identificacion||''}</div></td>
+        <td class="small">${p.numero_orden||'-'}</td>
+        <td>#${p.numero_cuota||'-'}</td>
+        <td><b>${fmt(p.valor_pagado)}</b></td>
+        <td class="small">${p.medio_pago||'-'}</td>
+        <td><span class="badge">${p.entidad_pago||'-'}</span></td>
+        <td class="small">${p.asesor_nombre||'-'}</td>
+        <td>${badgeEstado(estado)}</td>
+        <td>${p.comprobante_url?`<a href="${p.comprobante_url}" target="_blank">Ver</a>`:'<span class="muted small">—</span>'}</td>
+        <td>
+          <div class="row" style="gap:4px">
+            <button class="secondary" style="padding:4px 10px;font-size:11px" onclick="verPago(${p.id})">Detalle</button>
+            ${accion}
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
+  }
+
+  function aplicarFiltros(){
+    const q = ($('#h-buscar').value||'').toLowerCase();
+    const desde = $('#h-desde').value || null;
+    const hasta = $('#h-hasta').value || null;
+    const estadoFiltro = $('#h-estado').value || '';
+    const filtrados = pagos.filter(p => {
+      // Búsqueda libre
+      if(q && !(
+        (p.nombre_cliente||'').toLowerCase().includes(q) ||
+        (p.identificacion||'').toLowerCase().includes(q) ||
+        (p.numero_orden||'').toString().toLowerCase().includes(q) ||
+        (p.entidad_pago||'').toLowerCase().includes(q)
+      )) return false;
+      // Rango de fechas
+      if(desde && (p.fecha_pago||'') < desde) return false;
+      if(hasta && (p.fecha_pago||'') > hasta) return false;
+      // Estado
+      if(estadoFiltro){
+        const eActual = p.estado_pago || 'Registrado';
+        if(eActual !== estadoFiltro) return false;
+      }
+      return true;
+    });
+    pintar(filtrados);
+    // Cache de filtrados para que exportarPagos use lo visible
+    window._pagosCache = ()=>filtrados;
+  }
+  ['h-buscar','h-desde','h-hasta','h-estado'].forEach(id=>{
+    const el = $('#'+id);
+    if(el) el.addEventListener(id==='h-buscar'?'input':'change', aplicarFiltros);
+  });
+  // Recargar la lista cuando se cambia el estado de un pago
+  window._recargarHistorial = cargar;
+  await cargar();
+}
+
+async function cambiarEstadoPago(id, nuevoEstado){
+  const { error } = await sb.from('pagos').update({ estado_pago: nuevoEstado }).eq('id', id);
+  if(error){ toast('No se pudo actualizar: '+error.message, 'err'); return; }
+  toast(`Pago marcado como ${nuevoEstado}`, 'ok');
+  if(window._recargarHistorial) await window._recargarHistorial();
+}
+
+async function marcarMasivoConciliados(){
+  const pagos = (window._pagosCache && window._pagosCache()) || [];
+  const pendientes = pagos.filter(p => (p.estado_pago || 'Registrado') === 'Registrado');
+  if(pendientes.length === 0){
+    toast('No hay pagos en estado "Registrado" en el filtro actual', 'err');
+    return;
+  }
+  const ok = confirm(
+    `¿Marcar ${pendientes.length} pago(s) como Conciliados?\n\n` +
+    `Esto significa que ya están reflejados en la matriz Excel y no aparecerán al filtrar por "Registrado".\n` +
+    `Puedes revertir cualquiera con el botón "↩ Reabrir" en su fila.`
+  );
+  if(!ok) return;
+  const ids = pendientes.map(p => p.id);
+  let total = 0;
+  for(let i=0; i<ids.length; i+=100){
+    const chunk = ids.slice(i, i+100);
+    const { error } = await sb.from('pagos').update({ estado_pago: 'Conciliado' }).in('id', chunk);
+    if(error){
+      toast(`Error al marcar masivamente: ${error.message}`, 'err');
+      return;
+    }
+    total += chunk.length;
+  }
+  toast(`✓ ${total} pago(s) marcados como Conciliados`, 'ok');
+  if(window._recargarHistorial) await window._recargarHistorial();
+}
+
+async function verPago(id){
+  const pagos = (window._pagosCache && window._pagosCache()) || [];
+  const p = pagos.find(x=>x.id===id);
+  if(!p){ toast('No encontrado','err'); return; }
+  openModal(`
+    <h3>Detalle del pago</h3>
+    <div class="grid g2">
+      <div><b>Cliente</b><div>${p.nombre_cliente}</div><div class="muted small">${p.identificacion}</div></div>
+      <div><b>Crédito / Orden</b><div>#${p.credito_id} ${p.numero_orden?'· Orden '+p.numero_orden:''}</div></div>
+      <div><b>Cuota</b><div>#${p.numero_cuota||'-'}</div></div>
+      <div><b>Fecha de pago</b><div>${fmtDate(p.fecha_pago)}</div></div>
+      <div><b>Medio de pago</b><div>${p.medio_pago||'-'}</div></div>
+      <div><b>Entidad pagada</b><div><span class="badge">${p.entidad_pago||'-'}</span></div></div>
+      <div><b>Referencia</b><div>${p.referencia||'-'}</div></div>
+      <div><b>Asesor</b><div>${p.asesor_nombre||'-'}</div></div>
+    </div>
+
+    <h3 style="margin-top:18px;font-size:14px;color:var(--primario)">Desglose recaudado</h3>
+    <div class="table-wrap"><table>
+      <tr><td>Capital</td><td style="text-align:right"><b>${fmt(p.capital_recaudado)}</b></td></tr>
+      <tr><td>Aval</td><td style="text-align:right"><b>${fmt(p.aval_recaudado)}</b></td></tr>
+      <tr><td>Interés</td><td style="text-align:right"><b>${fmt(p.interes_recaudado)}</b></td></tr>
+      <tr><td>Honorarios</td><td style="text-align:right"><b>${fmt(p.honorarios_recaudados)}</b></td></tr>
+      <tr style="background:#eff6ff"><td><b>TOTAL RECAUDADO</b></td><td style="text-align:right"><b style="color:var(--primario);font-size:16px">${fmt(p.valor_pagado)}</b></td></tr>
+    </table></div>
+
+    <div style="margin-top:14px"><b>Observaciones</b><div>${p.observaciones||'-'}</div></div>
+    ${p.comprobante_url?`<div style="margin-top:14px"><b>Comprobante</b><br>${/\.pdf$/i.test(p.comprobante_url)?`<a href="${p.comprobante_url}" target="_blank">Ver PDF</a>`:`<img class="preview" src="${p.comprobante_url}" />`}</div>`:''}
+  `);
+}
+
+function exportarPagos(formato){
+  formato = formato || 'xlsx';
+  const pagos = (window._pagosCache && window._pagosCache()) || [];
+  if(!pagos.length){ toast('Nada que exportar (revisa los filtros)','err'); return; }
+
+  // ====== FORMATO "MATRIZ": columnas idénticas al Excel del analista ======
+  // Permite copiar y pegar directo en la hoja "Matriz Cartera" sin renombrar columnas.
+  if(formato === 'matriz'){
+    const mapMatriz = [
+      ['Id',                                 p => p.credito_id],
+      ['Identificación',                     p => p.identificacion],
+      ['NOMBRE COMPLETO',                    p => p.nombre_cliente],
+      ['Número_orden',                       p => p.numero_orden],
+      ['# Cuota',                            p => p.numero_cuota],
+      ['Capital Recaudado',                  p => Number(p.capital_recaudado)||0],
+      ['Aval Recaudado',                     p => Number(p.aval_recaudado)||0],
+      ['Intereses de Mora',                  p => Number(p.interes_recaudado)||0],
+      ['Honorarios Recaudados',              p => Number(p.honorarios_recaudados)||0],
+      ['Cartera recaudada (Cuota _ Int C)',  p => Number(p.valor_pagado)||0],
+      ['Fecha de pago Realizado',            p => p.fecha_pago],
+      ['Medio de pago',                      p => p.medio_pago],
+      ['Entidad a la que pagó',              p => p.entidad_pago],
+      ['Referencia',                         p => p.referencia],
+      ['Asesor que registró',                p => p.asesor_nombre],
+      ['Estado del pago',                    p => p.estado_pago || 'Registrado']
+    ];
+    const headers = mapMatriz.map(c => c[0]);
+    const rows = pagos.map(p => mapMatriz.map(c => c[1](p) ?? ''));
+    const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    ws['!cols'] = headers.map(h => ({ wch: Math.min(Math.max(h.length, 14), 36) }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Pagos para matriz');
+    XLSX.writeFile(wb, `pagos_para_matriz_${new Date().toISOString().slice(0,10)}.xlsx`);
+    toast(`📥 Descargado: ${pagos.length} pago(s) listo(s) para copiar a la matriz`,'ok');
+    return;
+  }
+
+  // ====== FORMATO "EXCEL COMPLETO" / "CSV": para auditoría general ======
+  const map = [
+    ['Fecha del pago',            p => p.fecha_pago],
+    ['Cédula del estudiante',     p => p.identificacion],
+    ['Nombre del estudiante',     p => p.nombre_cliente],
+    ['ID Crédito',                p => p.credito_id],
+    ['N° orden de matrícula',     p => p.numero_orden],
+    ['Cuota a pagar',             p => p.numero_cuota],
+    ['Capital recaudado',         p => Number(p.capital_recaudado)||0],
+    ['Aval recaudado',            p => Number(p.aval_recaudado)||0],
+    ['Interés recaudado',         p => Number(p.interes_recaudado)||0,],
+    ['Honorarios recaudados',     p => Number(p.honorarios_recaudados)||0],
+    ['Total recaudado',           p => Number(p.valor_pagado)||0],
+    ['Medio de pago',             p => p.medio_pago],
+    ['Entidad a la que pagó',     p => p.entidad_pago],
+    ['Referencia / # transacción',p => p.referencia],
+    ['Observaciones',             p => p.observaciones],
+    ['Comprobante (URL)',         p => p.comprobante_url],
+    ['Estado del pago',           p => p.estado_pago || 'Registrado'],
+    ['Asesor que registró',       p => p.asesor_nombre],
+    ['Fecha de registro',         p => p.creado_en]
+  ];
+  const headers = map.map(c => c[0]);
+  const rows = pagos.map(p => map.map(c => c[1](p) ?? ''));
+
+  if(formato === 'csv'){
+    const csv = [headers.join(';')].concat(rows.map(r => r.map(v => {
+      const s = String(v).replace(/"/g,'""');
+      return /[";\n]/.test(s) ? `"${s}"` : s;
+    }).join(';'))).join('\n');
+    const blob = new Blob(['﻿'+csv], { type:'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = `pagos_valcredit_${new Date().toISOString().slice(0,10)}.csv`;
+    a.click();
+    toast('CSV descargado','ok');
+  } else {
+    const ws = XLSX.utils.aoa_to_sheet([headers, ...rows]);
+    ws['!cols'] = headers.map(h => ({ wch: Math.min(Math.max(h.length, 12), 32) }));
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, 'Pagos');
+    XLSX.writeFile(wb, `pagos_valcredit_${new Date().toISOString().slice(0,10)}.xlsx`);
+    toast('Excel descargado','ok');
+  }
+}
+
+/* ========== Clientes ========== */
+async function renderClientes(){
+  const c = $('#view-container');
+  c.innerHTML = `
+    <div class="card">
+      <div class="row" style="margin-bottom:14px">
+        <h2 style="margin:0">👤 Clientes con crédito</h2>
+        <input type="text" id="cl-buscar" placeholder="Buscar por cédula, nombre o institución..." style="max-width:340px" class="right" />
+      </div>
+      <div class="table-wrap"><table>
+        <thead><tr><th>Cliente</th><th>Institución</th><th>Valor inicial</th><th># Cuotas</th><th>Estado</th><th></th></tr></thead>
+        <tbody id="cl-tbody"><tr><td colspan="6" class="muted center">Cargando...</td></tr></tbody>
+      </table></div>
+    </div>`;
+
+  let creditos = [];
+  const { data, error } = await sb.from('creditos').select('*').order('nombre_completo').limit(1000);
+  if(error){ $('#cl-tbody').innerHTML = `<tr><td colspan="6" class="err-msg">${error.message}</td></tr>`; return; }
+  creditos = data||[];
+  function pintar(arr){
+    if(!arr.length){ $('#cl-tbody').innerHTML = '<tr><td colspan="6" class="muted center">Sin créditos</td></tr>'; return; }
+    $('#cl-tbody').innerHTML = arr.map(c=>`<tr>
+      <td><b>${c.nombre_completo||'-'}</b><div class="muted small">CC ${c.identificacion||''}</div></td>
+      <td>${c.institucion||'-'}</td>
+      <td>${fmt(c.valor_inicial)}</td>
+      <td>${c.numero_cuotas||0}</td>
+      <td><span class="badge ${c.estado==='Aprobado'?'ok':''}">${c.estado||'-'}</span></td>
+      <td><button class="secondary" style="padding:4px 10px;font-size:12px" onclick="verCliente(${c.id})">Ver detalle</button></td>
+    </tr>`).join('');
+  }
+  pintar(creditos);
+  $('#cl-buscar').addEventListener('input',e=>{
+    const q = e.target.value.toLowerCase();
+    pintar(creditos.filter(c =>
+      (c.nombre_completo||'').toLowerCase().includes(q) ||
+      (c.identificacion||'').toLowerCase().includes(q) ||
+      (c.institucion||'').toLowerCase().includes(q)
+    ));
+  });
+}
+
+async function verCliente(id){
+  const [{ data: c }, { data: cuotas }, { data: pagos }] = await Promise.all([
+    sb.from('creditos').select('*').eq('id', id).single(),
+    sb.from('cuotas').select('*').eq('credito_id', id).order('numero_cuota'),
+    sb.from('pagos').select('*').eq('credito_id', id).order('fecha_pago',{ascending:false})
+  ]);
+  if(!c){ toast('Cliente no encontrado','err'); return; }
+  // ======= CÁLCULO DE TOTALES =======
+  // Fuente única de verdad: la tabla cuotas. Gracias al trigger trg_actualizar_cuota,
+  // cuando un asesor registra un pago en la app se suma a cartera_recaudada
+  // de la cuota correspondiente. Y cuando subes el Excel actualizado, esos
+  // pagos también quedan reflejados ahí. Por eso NO sumamos pagos.valor_pagado:
+  // estaríamos contando dos veces.
+  const totalAPagar     = (cuotas||[]).reduce((s,q)=>s+Number(q.valor_cuota||0),0);
+  const totalPagado     = (cuotas||[]).reduce((s,q)=>s+Number(q.cartera_recaudada||0),0);
+  const totalCapital    = (cuotas||[]).reduce((s,q)=>s+Number(q.capital_recaudado||0),0);
+  const totalAval       = (cuotas||[]).reduce((s,q)=>s+Number(q.aval_recaudado||0),0);
+  const totalIntereses  = (cuotas||[]).reduce((s,q)=>s+Number(q.intereses_mora||0),0);
+  // Honorarios: se llevan en cuotas.honorarios_recaudados (si tu Excel los trae)
+  // o en pagos.honorarios_recaudados (cuando los registra el asesor).
+  // El trigger NO los suma a cartera_recaudada todavía, así que se muestran aparte.
+  const totalHonorarios = (cuotas||[]).reduce((s,q)=>s+Number(q.honorarios_recaudados||0),0)
+                        + (pagos ||[]).reduce((s,p)=>s+Number(p.honorarios_recaudados||0),0);
+  const totalSaldoFavor = (cuotas||[]).reduce((s,q)=>s+Number(q.saldos_favor||0),0);
+  const saldoPendiente  = Math.max(0, totalAPagar - totalPagado);
+
+  const hoy = new Date(); hoy.setHours(0,0,0,0);
+  const filasCuotas = (cuotas||[]).map(q=>{
+    const valorCuota = Number(q.valor_cuota||0);
+    const recaudada  = Number(q.cartera_recaudada||0);
+    const cap        = Number(q.capital_recaudado||0);
+    const av         = Number(q.aval_recaudado||0);
+    const intM       = Number(q.intereses_mora||0);
+    const hon        = Number(q.honorarios_recaudados||0);
+    const saldoFav   = Number(q.saldos_favor||0);
+    const pendiente  = valorCuota - recaudada;
+    let estado;
+    if (pendiente <= 0 && valorCuota > 0)                  estado = '<span class="badge ok">Pagada</span>';
+    else if (q.fecha_pago && new Date(q.fecha_pago) < hoy) estado = '<span class="badge err">Vencida</span>';
+    else                                                   estado = '<span class="badge warn">Pendiente</span>';
+    return `<tr>
+      <td>#${q.numero_cuota}</td>
+      <td>${fmtDate(q.fecha_pago)}</td>
+      <td>${fmt(valorCuota)}</td>
+      <td>${fmt(cap)}</td>
+      <td>${fmt(av)}</td>
+      <td>${fmt(intM)}</td>
+      <td>${fmt(hon)}</td>
+      <td>${fmt(saldoFav)}</td>
+      <td><b>${fmt(recaudada)}</b></td>
+      <td>${estado}</td>
+    </tr>`;
+  }).join('');
+
+  const filasPagos = (pagos||[]).map(p=>`<tr>
+    <td>${fmtDate(p.fecha_pago)}</td><td>#${p.numero_cuota||'-'}</td><td>${fmt(p.valor_pagado)}</td>
+    <td class="small">${p.medio_pago||'-'}</td><td><span class="badge">${p.entidad_pago||'-'}</span></td>
+    <td class="small">${p.asesor_nombre||'-'}</td>
+    <td>${p.comprobante_url?`<a href="${p.comprobante_url}" target="_blank">Ver</a>`:'-'}</td>
+  </tr>`).join('') || '<tr><td colspan="7" class="muted center">Sin pagos</td></tr>';
+
+  openModal(`
+    <h3>${c.nombre_completo}</h3>
+    <p class="muted small">CC ${c.identificacion} · ${c.institucion||''} · Crédito #${c.id}${c.numero_orden?' · Orden '+c.numero_orden:''}</p>
+    <div class="grid g4" style="margin-top:14px">
+      <div class="kpi"><div class="label">Valor inicial</div><div class="value">${fmt(c.valor_inicial)}</div></div>
+      <div class="kpi"><div class="label">Total a pagar</div><div class="value">${fmt(totalAPagar)}</div></div>
+      <div class="kpi ok"><div class="label">Pagado</div><div class="value">${fmt(totalPagado)}</div></div>
+      <div class="kpi alert"><div class="label">Saldo</div><div class="value">${fmt(saldoPendiente)}</div></div>
+    </div>
+
+    <h3 style="margin-top:18px;font-size:15px">Desglose de lo recaudado</h3>
+    <div class="grid g4" style="margin-top:8px">
+      <div class="kpi"><div class="label">Capital</div><div class="value" style="font-size:18px">${fmt(totalCapital)}</div></div>
+      <div class="kpi"><div class="label">Aval</div><div class="value" style="font-size:18px">${fmt(totalAval)}</div></div>
+      <div class="kpi"><div class="label">Intereses de mora</div><div class="value" style="font-size:18px">${fmt(totalIntereses)}</div></div>
+      <div class="kpi"><div class="label">Honorarios</div><div class="value" style="font-size:18px">${fmt(totalHonorarios)}</div></div>
+    </div>
+    ${totalSaldoFavor>0?`<p class="muted small" style="margin-top:8px">💰 Saldos a favor del cliente: <b style="color:var(--exito)">${fmt(totalSaldoFavor)}</b></p>`:''}
+
+    <h3 style="margin-top:18px;font-size:15px">Plan de cuotas</h3>
+    <div class="table-wrap"><table><thead><tr>
+        <th>#</th><th>Vence</th><th>Valor cuota</th>
+        <th>Capital</th><th>Aval</th><th>Int. mora</th><th>Honorarios</th><th>S. favor</th>
+        <th>Recaudado</th><th>Estado</th>
+      </tr></thead>
+      <tbody>${filasCuotas||'<tr><td colspan="10" class="muted center">Sin cuotas</td></tr>'}</tbody></table></div>
+
+    <h3 style="margin-top:18px;font-size:15px">Pagos registrados</h3>
+    <div class="table-wrap"><table><thead><tr><th>Fecha</th><th>Cuota</th><th>Total</th><th>Medio</th><th>Entidad</th><th>Asesor</th><th>Comp.</th></tr></thead>
+      <tbody>${filasPagos}</tbody></table></div>
+  `);
+}
+
+/* ========== Auto-login si hay sesión ========== */
+(async ()=>{
+  if(!sb){ return; } // sin config: mostrarSetup ya se llamó en DOMContentLoaded
+  const { data:{ session } } = await sb.auth.getSession();
+  if(session) await onLoggedIn();
+})();
+</script>
+
+</body>
+</html>
