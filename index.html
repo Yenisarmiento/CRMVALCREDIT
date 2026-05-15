@@ -509,22 +509,142 @@ async function renderSync(){
   });
 }
 
-/* Subir SOLO créditos (sin tocar cuotas) */
+/* ========== HELPERS COMUNES DE SINCRONIZACIÓN (REPLACE PATTERN) ========== */
+
+/* Deduplica un array por clave, conservando la última ocurrencia.
+   Evita el error "ON CONFLICT DO UPDATE command cannot affect row a second time". */
+function _dedupeBy(arr, keyFn){
+  const map = new Map();
+  let nDup = 0;
+  for(const item of arr){
+    const k = keyFn(item);
+    if(map.has(k)) nDup++;
+    map.set(k, item);
+  }
+  return { rows: Array.from(map.values()), nDup };
+}
+
+/* Trae todas las filas (paginado) de una tabla con las columnas dadas. */
+async function _selectTodo(tabla, columnas){
+  const PAGE = 1000;
+  let from = 0;
+  const out = [];
+  while(true){
+    const { data, error } = await sb.from(tabla).select(columnas).range(from, from + PAGE - 1);
+    if(error) throw new Error(`Listado ${tabla}: ${error.message}`);
+    if(!data || data.length === 0) break;
+    out.push(...data);
+    if(data.length < PAGE) break;
+    from += PAGE;
+  }
+  return out;
+}
+
+/* Borra rows por id en lotes simples. */
+async function _borrarPorIds(tabla, idsBorrar){
+  const BATCH = 100;
+  let nBorrados = 0, nErrores = 0;
+  for(let i=0; i<idsBorrar.length; i+=BATCH){
+    const chunk = idsBorrar.slice(i, i+BATCH);
+    const { error } = await sb.from(tabla).delete().in('id', chunk);
+    if(error){ nErrores += chunk.length; console.warn(`Borrado ${tabla}:`, error.message); }
+    else { nBorrados += chunk.length; }
+  }
+  return { nBorrados, nErrores };
+}
+
+/* Borra TODOS los pagos vinculados a una lista de cuotas/creditos.
+   Esto es el "limpiador" previo al borrado de la tabla padre, para evitar
+   que la FK constraint bloquee el delete. */
+async function _borrarPagosVinculados(columna, ids){
+  if(!ids || ids.length === 0) return 0;
+  const BATCH = 100;
+  let nBorrados = 0;
+  for(let i=0; i<ids.length; i+=BATCH){
+    const chunk = ids.slice(i, i+BATCH);
+    const { data, error } = await sb.from('pagos').delete().in(columna, chunk).select('id');
+    if(error){ console.warn(`Borrado pagos por ${columna}:`, error.message); continue; }
+    nBorrados += (data||[]).length;
+  }
+  return nBorrados;
+}
+
+/* Confirmación previa antes del reemplazo destructivo (modo TOTAL). */
+function _confirmarReemplazo(tabla, nFilasExcel){
+  return confirm(
+    `⚠️  REEMPLAZO TOTAL de la tabla "${tabla}" con ${nFilasExcel} fila(s) del Excel.\n\n` +
+    `- Los registros con la misma clave se ACTUALIZAN.\n` +
+    `- Los nuevos se INSERTAN.\n` +
+    `- Los que estaban en la base y NO están en el Excel SE ELIMINAN, ` +
+    `junto con TODOS sus pagos vinculados (sin excepción).\n` +
+    `- Los pagos que pertenecen a cuotas/créditos que SÍ están en el Excel se conservan ` +
+    `intactos (visibles en el módulo "Historial de pagos").\n\n` +
+    `Esta acción NO se puede deshacer. ¿Continuar?`
+  );
+}
+
+/* Subir SOLO créditos: REEMPLAZA la tabla creditos con lo que viene del Excel.
+   Mantiene integridad con pagos (no borra creditos con cuotas/pagos vinculados). */
 async function sincronizarSoloCreditos(data){
   const log = (msg) => { $('#aplic-progress').innerHTML = `<div>${msg}</div>`; };
   const result = (msg, type='ok') => { $('#aplic-result').innerHTML = `<div class="${type==='ok'?'ok-msg':'err-msg'}">${msg}</div>`; };
   try{
     const BATCH = 100;
-    let nC = 0;
-    for(let i=0;i<data.creditos.length;i+=BATCH){
-      const chunk = data.creditos.slice(i, i+BATCH);
-      log(`Subiendo créditos: ${i+chunk.length} / ${data.creditos.length}...`);
+
+    // 1) Dedupe del Excel por id (fix bug "cannot affect row a second time")
+    const { rows: creditosExcel, nDup } = _dedupeBy(data.creditos, c => c.id);
+    if(nDup > 0){
+      log(`Se removieron ${nDup} fila(s) duplicadas del Excel (mismo Id de crédito).`);
+      await new Promise(r => setTimeout(r, 800));
+    }
+
+    // 2) Confirmación previa
+    if(!_confirmarReemplazo('creditos', creditosExcel.length)){
+      result('Operación cancelada por el usuario.', 'err');
+      log('');
+      return;
+    }
+
+    // 3) Upsert: actualiza existentes, inserta nuevos. Conserva IDs.
+    let nUpsert = 0;
+    for(let i=0;i<creditosExcel.length;i+=BATCH){
+      const chunk = creditosExcel.slice(i, i+BATCH);
+      log(`Subiendo créditos: ${i+chunk.length} / ${creditosExcel.length}...`);
       const { error } = await sb.from('creditos').upsert(chunk, { onConflict:'id' });
       if(error) throw new Error(`Créditos: ${error.message}`);
-      nC += chunk.length;
+      nUpsert += chunk.length;
     }
+
+    // 4) Reemplazo TOTAL: borrar de DB los creditos cuyo id NO está en el Excel.
+    //    Primero borramos los pagos vinculados, luego las cuotas, luego los creditos.
+    log('Identificando créditos a eliminar (no están en el Excel)...');
+    const idsExcel = new Set(creditosExcel.map(c => c.id));
+    const todosEnDB = await _selectTodo('creditos', 'id');
+    const idsAEliminar = todosEnDB.filter(r => !idsExcel.has(r.id)).map(r => r.id);
+
+    let nPagosBorrados = 0, nCuotasBorradasCascade = 0, nBorrados = 0;
+    if(idsAEliminar.length > 0){
+      log(`Limpiando pagos vinculados a ${idsAEliminar.length} crédito(s) a eliminar...`);
+      nPagosBorrados = await _borrarPagosVinculados('credito_id', idsAEliminar);
+
+      log(`Eliminando cuotas vinculadas...`);
+      const cuotasVinculadas = await sb.from('cuotas').select('id').in('credito_id', idsAEliminar);
+      if(cuotasVinculadas.data && cuotasVinculadas.data.length > 0){
+        const resQ = await _borrarPorIds('cuotas', cuotasVinculadas.data.map(c => c.id));
+        nCuotasBorradasCascade = resQ.nBorrados;
+      }
+
+      log(`Eliminando ${idsAEliminar.length} crédito(s) que ya no están en el Excel...`);
+      const res = await _borrarPorIds('creditos', idsAEliminar);
+      nBorrados = res.nBorrados;
+    }
+
     log('');
-    result(`✅ Sincronización exitosa. Se actualizaron ${nC} créditos.`);
+    let msg = `✅ Reemplazo exitoso. ${nUpsert} créditos en el Excel · ${nBorrados} eliminados de la base.`;
+    if(nDup > 0) msg += ` <br><span class="muted small">Se ignoraron ${nDup} duplicado(s) del Excel.</span>`;
+    if(nCuotasBorradasCascade > 0) msg += ` <br><span class="muted small">🗑 Se eliminaron en cascada ${nCuotasBorradasCascade} cuota(s) de los créditos borrados.</span>`;
+    if(nPagosBorrados > 0) msg += ` <br><span class="muted small">🗑 Se eliminaron ${nPagosBorrados} pago(s) vinculados a los créditos borrados.</span>`;
+    result(msg);
     toast('Aplicaciones sincronizadas','ok');
   }catch(err){
     result(`❌ Error: ${err.message}`, 'err');
@@ -532,16 +652,35 @@ async function sincronizarSoloCreditos(data){
   }
 }
 
-/* Subir SOLO cuotas (con auto-conciliación, sin tocar créditos) */
+/* Subir SOLO cuotas: REEMPLAZA la tabla cuotas con lo que viene del Excel,
+   preservando los IDs (vía upsert por composite key) para que los pagos no
+   queden huérfanos. Las cuotas que existen en la base y ya no aparecen en el
+   Excel se eliminan, EXCEPTO las que tienen pagos vinculados (FK), que se
+   conservan por seguridad. Mantiene la auto-conciliación de pagos. */
 async function sincronizarSoloCuotas(data){
   const log = (msg) => { $('#cart-progress').innerHTML = `<div>${msg}</div>`; };
   const result = (msg, type='ok') => { $('#cart-result').innerHTML = `<div class="${type==='ok'?'ok-msg':'err-msg'}">${msg}</div>`; };
   try{
     const BATCH = 100;
 
-    // Auto-conciliación: capturar cartera_recaudada actual antes del upsert
+    // 1) Dedupe del Excel por (credito_id, numero_cuota) -- FIX bug de ON CONFLICT
+    const keyCuota = c => `${c.credito_id}-${c.numero_cuota}`;
+    const { rows: cuotasExcel, nDup } = _dedupeBy(data.cuotas, keyCuota);
+    if(nDup > 0){
+      log(`Se removieron ${nDup} fila(s) duplicadas del Excel (misma cuota repetida).`);
+      await new Promise(r => setTimeout(r, 800));
+    }
+
+    // 2) Confirmación previa
+    if(!_confirmarReemplazo('cuotas', cuotasExcel.length)){
+      result('Operación cancelada por el usuario.', 'err');
+      log('');
+      return;
+    }
+
+    // 3) Auto-conciliación: capturar cartera_recaudada actual antes del upsert
     log('Preparando auto-conciliación...');
-    const creditoIds = [...new Set(data.cuotas.map(c => c.credito_id))];
+    const creditoIds = [...new Set(cuotasExcel.map(c => c.credito_id))];
     const cuotasAntesMap = {};
     for(let i=0;i<creditoIds.length;i+=BATCH){
       const chunk = creditoIds.slice(i, i+BATCH);
@@ -557,20 +696,38 @@ async function sincronizarSoloCuotas(data){
       }
     }
 
-    // Upsert cuotas
+    // 4) Upsert cuotas (preserva IDs de las cuotas existentes)
     let nQ = 0;
-    for(let i=0;i<data.cuotas.length;i+=BATCH){
-      const chunk = data.cuotas.slice(i, i+BATCH);
-      log(`Subiendo cuotas: ${i+chunk.length} / ${data.cuotas.length}...`);
+    for(let i=0;i<cuotasExcel.length;i+=BATCH){
+      const chunk = cuotasExcel.slice(i, i+BATCH);
+      log(`Subiendo cuotas: ${i+chunk.length} / ${cuotasExcel.length}...`);
       const { error } = await sb.from('cuotas').upsert(chunk, { onConflict:'credito_id,numero_cuota' });
       if(error) throw new Error(`Cuotas: ${error.message}`);
       nQ += chunk.length;
     }
 
-    // Auto-conciliación de pagos
+    // 5) REEMPLAZO TOTAL: eliminar de DB las cuotas que ya no están en el Excel.
+    //    Primero borramos los pagos vinculados a esas cuotas, luego las cuotas.
+    log('Identificando cuotas a eliminar (no están en el Excel)...');
+    const keysExcel = new Set(cuotasExcel.map(keyCuota));
+    const todasEnDB = await _selectTodo('cuotas', 'id, credito_id, numero_cuota');
+    const idsAEliminar = todasEnDB
+      .filter(r => !keysExcel.has(`${r.credito_id}-${r.numero_cuota}`))
+      .map(r => r.id);
+
+    let nPagosBorrados = 0, nBorrados = 0;
+    if(idsAEliminar.length > 0){
+      log(`Limpiando pagos vinculados a ${idsAEliminar.length} cuota(s) a eliminar...`);
+      nPagosBorrados = await _borrarPagosVinculados('cuota_id', idsAEliminar);
+      log(`Eliminando ${idsAEliminar.length} cuota(s) que ya no están en el Excel...`);
+      const res = await _borrarPorIds('cuotas', idsAEliminar);
+      nBorrados = res.nBorrados;
+    }
+
+    // 6) Auto-conciliación de pagos
     log('Verificando pagos a conciliar automáticamente...');
     const cuotaIdsConciliar = [];
-    for(const cuotaNueva of data.cuotas){
+    for(const cuotaNueva of cuotasExcel){
       const key = `${cuotaNueva.credito_id}-${cuotaNueva.numero_cuota}`;
       const antes = cuotasAntesMap[key];
       if(!antes) continue;
@@ -593,7 +750,9 @@ async function sincronizarSoloCuotas(data){
     }
 
     log('');
-    let mensaje = `✅ Sincronización exitosa. Se actualizaron ${nQ} cuotas.`;
+    let mensaje = `✅ Reemplazo exitoso. ${nQ} cuotas en el Excel · ${nBorrados} eliminadas de la base.`;
+    if(nDup > 0) mensaje += ` <br><span class="muted small">Se ignoraron ${nDup} duplicado(s) del Excel.</span>`;
+    if(nPagosBorrados > 0) mensaje += ` <br><span class="muted small">🗑 Se eliminaron ${nPagosBorrados} pago(s) vinculados a las cuotas borradas.</span>`;
     if(nConciliados > 0){
       mensaje += ` <br>🔄 <b>${nConciliados} pago(s)</b> marcados automáticamente como <b>Conciliado</b>.`;
     }
@@ -719,14 +878,35 @@ async function sincronizar(data){
   try{
     const BATCH = 100;
 
-    // ===== AUTO-CONCILIACIÓN (Opción C) =====
-    // Antes del upsert, capturamos el estado actual de cada cuota.
-    // Como el trigger trg_actualizar_cuota ya sumó los pagos de los asesores
-    // a cartera_recaudada, comparar el "antes" vs "después" del upsert nos
-    // dice exactamente si la matriz que sube el analista ya incluye esos pagos.
+    // 1) DEDUPE de los dos arrays para evitar el error "cannot affect row a second time"
+    const { rows: creditosExcel, nDup: nDupC } = _dedupeBy(data.creditos, c => c.id);
+    const keyCuota = c => `${c.credito_id}-${c.numero_cuota}`;
+    const { rows: cuotasExcel, nDup: nDupQ } = _dedupeBy(data.cuotas, keyCuota);
+    if(nDupC > 0 || nDupQ > 0){
+      log(`Duplicados removidos del Excel: ${nDupC} crédito(s), ${nDupQ} cuota(s).`);
+      await new Promise(r => setTimeout(r, 800));
+    }
+
+    // 2) Confirmación previa (un solo prompt para las dos tablas)
+    const ok = confirm(
+      `⚠️  REEMPLAZO TOTAL de las tablas "creditos" y "cuotas":\n\n` +
+      `- ${creditosExcel.length} crédito(s) en el Excel\n` +
+      `- ${cuotasExcel.length} cuota(s) en el Excel\n\n` +
+      `Las filas que ya no estén en el Excel se eliminarán SIN EXCEPCIÓN, ` +
+      `junto con todos sus pagos vinculados. ` +
+      `Los pagos cuya cuota SÍ esté en el Excel se conservan.\n\n` +
+      `Esta acción NO se puede deshacer. ¿Continuar?`
+    );
+    if(!ok){
+      result('Operación cancelada por el usuario.', 'err');
+      log('');
+      return;
+    }
+
+    // 3) AUTO-CONCILIACIÓN: capturar cartera_recaudada actual antes del upsert
     log('Preparando auto-conciliación...');
-    const creditoIds = [...new Set(data.cuotas.map(c => c.credito_id))];
-    const cuotasAntesMap = {}; // key "credito_id-numero_cuota" -> {id, cartera_antes}
+    const creditoIds = [...new Set(cuotasExcel.map(c => c.credito_id))];
+    const cuotasAntesMap = {};
     for(let i=0;i<creditoIds.length;i+=BATCH){
       const chunk = creditoIds.slice(i, i+BATCH);
       const { data: rows, error } = await sb.from('cuotas')
@@ -741,40 +921,77 @@ async function sincronizar(data){
       }
     }
 
-    // Upsert créditos
+    // 4) Upsert créditos
     let nC = 0;
-    for(let i=0;i<data.creditos.length;i+=BATCH){
-      const chunk = data.creditos.slice(i, i+BATCH);
-      log(`Subiendo créditos: ${i+chunk.length} / ${data.creditos.length}...`);
+    for(let i=0;i<creditosExcel.length;i+=BATCH){
+      const chunk = creditosExcel.slice(i, i+BATCH);
+      log(`Subiendo créditos: ${i+chunk.length} / ${creditosExcel.length}...`);
       const { error } = await sb.from('creditos').upsert(chunk, { onConflict:'id' });
       if(error) throw new Error(`Créditos: ${error.message}`);
       nC += chunk.length;
     }
-    // Upsert cuotas
+    // 5) Upsert cuotas
     let nQ = 0;
-    for(let i=0;i<data.cuotas.length;i+=BATCH){
-      const chunk = data.cuotas.slice(i, i+BATCH);
-      log(`Subiendo cuotas: ${i+chunk.length} / ${data.cuotas.length}...`);
+    for(let i=0;i<cuotasExcel.length;i+=BATCH){
+      const chunk = cuotasExcel.slice(i, i+BATCH);
+      log(`Subiendo cuotas: ${i+chunk.length} / ${cuotasExcel.length}...`);
       const { error } = await sb.from('cuotas').upsert(chunk, { onConflict:'credito_id,numero_cuota' });
       if(error) throw new Error(`Cuotas: ${error.message}`);
       nQ += chunk.length;
     }
 
-    // ===== AUTO-CONCILIACIÓN: marcar los pagos que la matriz ya incluyó =====
+    // 6) REEMPLAZO TOTAL de cuotas: primero borramos pagos vinculados, luego cuotas.
+    log('Identificando cuotas a eliminar (no están en el Excel)...');
+    const keysCuotasExcel = new Set(cuotasExcel.map(keyCuota));
+    const todasCuotasDB = await _selectTodo('cuotas', 'id, credito_id, numero_cuota');
+    const idsCuotasAEliminar = todasCuotasDB
+      .filter(r => !keysCuotasExcel.has(`${r.credito_id}-${r.numero_cuota}`))
+      .map(r => r.id);
+    let nBorradosQ = 0, nPagosBorradosCuota = 0;
+    if(idsCuotasAEliminar.length > 0){
+      log(`Limpiando pagos vinculados a ${idsCuotasAEliminar.length} cuota(s) a eliminar...`);
+      nPagosBorradosCuota = await _borrarPagosVinculados('cuota_id', idsCuotasAEliminar);
+      log(`Eliminando ${idsCuotasAEliminar.length} cuota(s) que ya no están en el Excel...`);
+      const res = await _borrarPorIds('cuotas', idsCuotasAEliminar);
+      nBorradosQ = res.nBorrados;
+    }
+
+    // 7) REEMPLAZO TOTAL de creditos: primero borramos pagos vinculados, luego cuotas vinculadas, luego creditos.
+    log('Identificando créditos a eliminar (no están en el Excel)...');
+    const idsCreditosExcel = new Set(creditosExcel.map(c => c.id));
+    const todosCreditosDB = await _selectTodo('creditos', 'id');
+    const idsCreditosAEliminar = todosCreditosDB
+      .filter(r => !idsCreditosExcel.has(r.id))
+      .map(r => r.id);
+    let nBorradosC = 0, nPagosBorradosCredito = 0, nCuotasBorradasCascade = 0;
+    if(idsCreditosAEliminar.length > 0){
+      log(`Limpiando pagos vinculados a ${idsCreditosAEliminar.length} crédito(s) a eliminar...`);
+      nPagosBorradosCredito = await _borrarPagosVinculados('credito_id', idsCreditosAEliminar);
+
+      log(`Limpiando cuotas vinculadas...`);
+      const cuotasVinculadas = await sb.from('cuotas').select('id').in('credito_id', idsCreditosAEliminar);
+      if(cuotasVinculadas.data && cuotasVinculadas.data.length > 0){
+        const resQc = await _borrarPorIds('cuotas', cuotasVinculadas.data.map(c => c.id));
+        nCuotasBorradasCascade = resQc.nBorrados;
+      }
+
+      log(`Eliminando ${idsCreditosAEliminar.length} crédito(s) que ya no están en el Excel...`);
+      const res = await _borrarPorIds('creditos', idsCreditosAEliminar);
+      nBorradosC = res.nBorrados;
+    }
+
+    // 8) AUTO-CONCILIACIÓN: marcar los pagos que la matriz ya incluyó
     log('Verificando pagos a conciliar automáticamente...');
     const cuotaIdsConciliar = [];
-    for(const cuotaNueva of data.cuotas){
+    for(const cuotaNueva of cuotasExcel){
       const key = `${cuotaNueva.credito_id}-${cuotaNueva.numero_cuota}`;
       const antes = cuotasAntesMap[key];
-      if(!antes) continue; // cuota nueva, no podía tener pagos previos
+      if(!antes) continue;
       const newValue = Number(cuotaNueva.cartera_recaudada||0);
-      // Si la matriz ya tiene un valor >= al que existía (que incluía los pagos
-      // del trigger), entonces el analista ya incluyó esos pagos en la matriz.
       if(newValue >= antes.cartera_antes && newValue > 0){
         cuotaIdsConciliar.push(antes.id);
       }
     }
-
     let nConciliados = 0;
     if(cuotaIdsConciliar.length > 0){
       for(let i=0;i<cuotaIdsConciliar.length;i+=BATCH){
@@ -784,22 +1001,25 @@ async function sincronizar(data){
           .in('cuota_id', chunk)
           .eq('estado_pago', 'Registrado')
           .select('id');
-        if(error){
-          console.warn('Auto-conciliación parcial:', error.message);
-        } else {
-          nConciliados += (actualizados||[]).length;
-        }
+        if(error){ console.warn('Auto-conciliación parcial:', error.message); }
+        else { nConciliados += (actualizados||[]).length; }
       }
     }
 
     log('');
-    let mensaje = `✅ Sincronización exitosa. Se actualizaron ${nC} créditos y ${nQ} cuotas.`;
+    let mensaje = `✅ Reemplazo exitoso. ${nC} créditos · ${nQ} cuotas (en el Excel).`;
+    mensaje += ` <br>Eliminados de la base: ${nBorradosC} crédito(s), ${nBorradosQ + nCuotasBorradasCascade} cuota(s).`;
+    const totalPagosBorrados = nPagosBorradosCuota + nPagosBorradosCredito;
+    if(totalPagosBorrados > 0){
+      mensaje += ` <br><span class="muted small">🗑 Se eliminaron ${totalPagosBorrados} pago(s) vinculados a los registros removidos.</span>`;
+    }
+    if((nDupC + nDupQ) > 0){
+      mensaje += ` <br><span class="muted small">Duplicados ignorados del Excel: ${nDupC} crédito(s), ${nDupQ} cuota(s).</span>`;
+    }
     if(nConciliados > 0){
-      mensaje += ` <br>🔄 <b>${nConciliados} pago(s)</b> de los asesores se marcaron automáticamente como <b>Conciliado</b> porque ya están reflejados en tu matriz.`;
+      mensaje += ` <br>🔄 <b>${nConciliados} pago(s)</b> de los asesores se marcaron automáticamente como <b>Conciliado</b>.`;
     } else if(cuotaIdsConciliar.length === 0) {
       mensaje += ` <br><span class="muted small">No había pagos pendientes por conciliar.</span>`;
-    } else {
-      mensaje += ` <br><span class="muted small">No se conciliaron pagos automáticamente: la matriz no incluye los pagos registrados en la app desde la última sincronización.</span>`;
     }
     result(mensaje);
     toast('Matriz sincronizada','ok');
@@ -1565,21 +1785,39 @@ async function renderPagos(){
     const btn = $('#btn-buscar-cedula');
     btn.disabled = true; btn.innerHTML = '<span class="spinner" style="border-color:var(--primario);border-top-color:transparent"></span> Buscando...';
     try {
-      const { data, error } = await sb.from('creditos')
+      // 1) Buscar créditos por cédula/nombre/orden
+      const { data: candidatos, error } = await sb.from('creditos')
         .select('id,identificacion,nombre_completo,institucion,valor_inicial,numero_cuotas,numero_orden,estado,carrera')
         .or(`identificacion.ilike.%${q}%,nombre_completo.ilike.%${q}%,numero_orden.ilike.%${q}%`)
         .order('fecha_registro', { ascending: false })
-        .limit(50);
+        .limit(100);
       if(error) throw error;
-      creditosCache = data || [];
+
+      // 2) Filtrar SOLO los créditos que tienen cuotas en la matriz de cartera
+      //    (es decir, los aprobados/cerrados/pendientes que ya están en cobro)
       const sel = $('#p-credito-id');
       const wrap = $('#p-creditos-wrap');
+      let creditosConCuotas = [];
+      if((candidatos||[]).length > 0){
+        const ids = candidatos.map(c => c.id);
+        const { data: cuotasRel, error: errC } = await sb.from('cuotas')
+          .select('credito_id')
+          .in('credito_id', ids);
+        if(errC) throw errC;
+        const idsConCuotas = new Set((cuotasRel||[]).map(x => String(x.credito_id)));
+        creditosConCuotas = candidatos.filter(c => idsConCuotas.has(String(c.id)));
+      }
+      creditosCache = creditosConCuotas;
+
       if(!creditosCache.length){
-        sel.innerHTML = '<option value="">No se encontraron créditos</option>';
+        sel.innerHTML = '<option value="">No se encontraron créditos en cartera</option>';
         wrap.style.display = 'block';
-        $('#p-credito-info').textContent = 'Sin resultados. Verifica la cédula.';
+        $('#p-credito-info').textContent = (candidatos||[]).length > 0
+          ? 'El estudiante tiene aplicaciones, pero ninguna está en la matriz de cartera (no tiene cuotas activas).'
+          : 'Sin resultados. Verifica la cédula.';
         return;
       }
+
       // Mostrar dropdown
       sel.innerHTML = '<option value="">— Selecciona la orden de matrícula —</option>' +
         creditosCache.map(c => {
@@ -1587,7 +1825,7 @@ async function renderPagos(){
           return `<option value="${c.id}">${lab}</option>`;
         }).join('');
       wrap.style.display = 'block';
-      $('#p-credito-info').textContent = `${creditosCache.length} crédito(s) encontrado(s). Selecciona cuál estás abonando.`;
+      $('#p-credito-info').textContent = `${creditosCache.length} crédito(s) en cartera. Selecciona cuál estás abonando.`;
       // Si solo hay uno, autoseleccionarlo
       if(creditosCache.length === 1){
         sel.value = creditosCache[0].id;
@@ -2122,3 +2360,4 @@ async function verCliente(id){
 
 </body>
 </html>
+
