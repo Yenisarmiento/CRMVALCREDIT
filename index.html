@@ -1122,10 +1122,13 @@ async function renderDashboard(){
     const idsAprob = new Set(aprobados.map(x => String(x.id)));
     const cuotasAprob = cuotas.filter(q => idsAprob.has(String(q.credito_id)));
 
-    // Valor desembolsado = sum valor_cuota de cuotas de aprobados
-    const valorDesembolsado = cuotasAprob.reduce((s,q)=>s+Number(q.valor_cuota||0),0);
-    const capitalDesemb = cuotasAprob.reduce((s,q)=>s+Number(q.capital||0),0);
-    const avalDesemb = cuotasAprob.reduce((s,q)=>s+Number(q.aval||0),0);
+  // Valor desembolsado = Capital financiado de los créditos aprobados.
+// IMPORTANTE: Valor Cuota incluye Capital + Aval, por eso NO debe usarse como desembolso.
+const capitalDesemb = cuotasAprob.reduce((s,q)=>s+Number(q.capital||0),0);
+const avalDesemb = cuotasAprob.reduce((s,q)=>s+Number(q.aval||0),0);
+const valorPlanCuotas = cuotasAprob.reduce((s,q)=>s+Number(q.valor_cuota||0),0);
+
+const valorDesembolsado = capitalDesemb;
 
     // Total recaudado de TODAS las cuotas
     const totalRecaudado = cuotas.reduce((s,q)=>s+Number(q.cartera_recaudada||0),0);
