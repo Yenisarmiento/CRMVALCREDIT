@@ -524,6 +524,61 @@ function _dedupeBy(arr, keyFn){
   return { rows: Array.from(map.values()), nDup };
 }
 
+/* Consolida cuotas repetidas por (credito_id, numero_cuota) SIN perder valores.
+   Antes el código usaba _dedupeBy y conservaba solo la última fila; eso hacía que,
+   cuando en el Excel existían varias filas para la misma cuota abierta, se perdieran
+   Capital, Aval, Valor Cuota y Recaudos. Como la tabla cuotas usa conflicto por
+   credito_id + numero_cuota, no podemos subir filas repetidas con esa misma clave.
+   La solución segura es sumar los importes de esas filas y subir una sola cuota consolidada. */
+function _consolidarCuotasDuplicadas(arr, keyFn){
+  const map = new Map();
+  let nDup = 0;
+  const camposSumar = [
+    'capital', 'aval', 'valor_cuota',
+    'cartera_recaudada', 'capital_recaudado', 'aval_recaudado',
+    'intereses_mora', 'honorarios_recaudados', 'saldos_favor'
+  ];
+  const textosUnicos = (a, b) => {
+    const vals = [];
+    String(a || '').split(' | ').forEach(x => { const t = x.trim(); if(t) vals.push(t); });
+    const tb = String(b || '').trim();
+    if(tb) vals.push(tb);
+    return [...new Set(vals)].join(' | ') || null;
+  };
+
+  for(const item of arr){
+    const k = keyFn(item);
+    if(!map.has(k)){
+      map.set(k, { ...item });
+      continue;
+    }
+
+    nDup++;
+    const base = map.get(k);
+
+    // Sumar todos los importes para que los valores del dashboard coincidan con el Excel.
+    for(const campo of camposSumar){
+      base[campo] = Number(base[campo] || 0) + Number(item[campo] || 0);
+    }
+
+    // Días de mora: conservar el mayor.
+    base.dias_mora = Math.max(Number(base.dias_mora || 0), Number(item.dias_mora || 0));
+
+    // Fechas: conservar la primera fecha disponible de pago y la última fecha real si aparece.
+    base.fecha_pago = base.fecha_pago || item.fecha_pago || null;
+    base.fecha_pago_realizado = item.fecha_pago_realizado || base.fecha_pago_realizado || null;
+
+    // Textos: conservar la información sin duplicarla.
+    base.novedad = textosUnicos(base.novedad, item.novedad);
+    base.entidad = textosUnicos(base.entidad, item.entidad);
+    base.estado_cuota = base.estado_cuota || item.estado_cuota || null;
+    base.mes_cobro = base.mes_cobro || item.mes_cobro || null;
+    base.anio_cobro = base.anio_cobro || item.anio_cobro || null;
+  }
+
+  return { rows: Array.from(map.values()), nDup };
+}
+
 /* Trae todas las filas (paginado) de una tabla con las columnas dadas. */
 async function _selectTodo(tabla, columnas){
   const PAGE = 1000;
@@ -641,7 +696,7 @@ async function sincronizarSoloCreditos(data){
 
     log('');
     let msg = `✅ Reemplazo exitoso. ${nUpsert} créditos en el Excel · ${nBorrados} eliminados de la base.`;
-    if(nDup > 0) msg += ` <br><span class="muted small">Se ignoraron ${nDup} duplicado(s) del Excel.</span>`;
+    if(nDup > 0) msg += ` <br><span class="muted small">Se consolidaron ${nDup} fila(s) repetida(s) del Excel sin perder valores.</span>`;
     if(nCuotasBorradasCascade > 0) msg += ` <br><span class="muted small">🗑 Se eliminaron en cascada ${nCuotasBorradasCascade} cuota(s) de los créditos borrados.</span>`;
     if(nPagosBorrados > 0) msg += ` <br><span class="muted small">🗑 Se eliminaron ${nPagosBorrados} pago(s) vinculados a los créditos borrados.</span>`;
     result(msg);
@@ -663,11 +718,12 @@ async function sincronizarSoloCuotas(data){
   try{
     const BATCH = 100;
 
-    // 1) Dedupe del Excel por (credito_id, numero_cuota) -- FIX bug de ON CONFLICT
+    // 1) Consolidar cuotas repetidas por (credito_id, numero_cuota).
+    // No se eliminan valores: se suman Capital, Aval, Valor Cuota y Recaudos.
     const keyCuota = c => `${c.credito_id}-${c.numero_cuota}`;
-    const { rows: cuotasExcel, nDup } = _dedupeBy(data.cuotas, keyCuota);
+    const { rows: cuotasExcel, nDup } = _consolidarCuotasDuplicadas(data.cuotas, keyCuota);
     if(nDup > 0){
-      log(`Se removieron ${nDup} fila(s) duplicadas del Excel (misma cuota repetida).`);
+      log(`Se consolidaron ${nDup} fila(s) repetidas del Excel (misma cuota abierta). No se perdieron valores.`);
       await new Promise(r => setTimeout(r, 800));
     }
 
@@ -751,7 +807,7 @@ async function sincronizarSoloCuotas(data){
 
     log('');
     let mensaje = `✅ Reemplazo exitoso. ${nQ} cuotas en el Excel · ${nBorrados} eliminadas de la base.`;
-    if(nDup > 0) mensaje += ` <br><span class="muted small">Se ignoraron ${nDup} duplicado(s) del Excel.</span>`;
+    if(nDup > 0) mensaje += ` <br><span class="muted small">Se consolidaron ${nDup} fila(s) repetida(s) del Excel sin perder valores.</span>`;
     if(nPagosBorrados > 0) mensaje += ` <br><span class="muted small">🗑 Se eliminaron ${nPagosBorrados} pago(s) vinculados a las cuotas borradas.</span>`;
     if(nConciliados > 0){
       mensaje += ` <br>🔄 <b>${nConciliados} pago(s)</b> marcados automáticamente como <b>Conciliado</b>.`;
@@ -878,12 +934,12 @@ async function sincronizar(data){
   try{
     const BATCH = 100;
 
-    // 1) DEDUPE de los dos arrays para evitar el error "cannot affect row a second time"
+    // 1) Créditos: dedupe por Id. Cuotas: consolidación por cuota abierta sin perder valores.
     const { rows: creditosExcel, nDup: nDupC } = _dedupeBy(data.creditos, c => c.id);
     const keyCuota = c => `${c.credito_id}-${c.numero_cuota}`;
-    const { rows: cuotasExcel, nDup: nDupQ } = _dedupeBy(data.cuotas, keyCuota);
+    const { rows: cuotasExcel, nDup: nDupQ } = _consolidarCuotasDuplicadas(data.cuotas, keyCuota);
     if(nDupC > 0 || nDupQ > 0){
-      log(`Duplicados removidos del Excel: ${nDupC} crédito(s), ${nDupQ} cuota(s).`);
+      log(`Registros tratados del Excel: ${nDupC} crédito(s) duplicado(s), ${nDupQ} cuota(s) repetida(s) consolidada(s) sin perder valores.`);
       await new Promise(r => setTimeout(r, 800));
     }
 
@@ -1014,7 +1070,7 @@ async function sincronizar(data){
       mensaje += ` <br><span class="muted small">🗑 Se eliminaron ${totalPagosBorrados} pago(s) vinculados a los registros removidos.</span>`;
     }
     if((nDupC + nDupQ) > 0){
-      mensaje += ` <br><span class="muted small">Duplicados ignorados del Excel: ${nDupC} crédito(s), ${nDupQ} cuota(s).</span>`;
+      mensaje += ` <br><span class="muted small">Registros tratados del Excel: ${nDupC} crédito(s) duplicado(s), ${nDupQ} cuota(s) repetida(s) consolidada(s).</span>`;
     }
     if(nConciliados > 0){
       mensaje += ` <br>🔄 <b>${nConciliados} pago(s)</b> de los asesores se marcaron automáticamente como <b>Conciliado</b>.`;
@@ -1118,24 +1174,31 @@ async function renderDashboard(){
     }
 
     // === CÁLCULOS ===
-    const aprobados = creditos.filter(x => x.estado === 'Aprobado');
+    // Normalizamos el estado para que no se pierdan créditos por espacios, minúsculas o tildes.
+    const normalizarEstado = (v) => String(v || '')
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .trim()
+      .toUpperCase();
+
+    const aprobados = creditos.filter(x => normalizarEstado(x.estado) === 'APROBADO');
     const idsAprob = new Set(aprobados.map(x => String(x.id)));
     const cuotasAprob = cuotas.filter(q => idsAprob.has(String(q.credito_id)));
 
-  // Valor desembolsado = Capital financiado de los créditos aprobados.
-// IMPORTANTE: Valor Cuota incluye Capital + Aval, por eso NO debe usarse como desembolso.
-const capitalDesemb = cuotasAprob.reduce((s,q)=>s+Number(q.capital||0),0);
-const avalDesemb = cuotasAprob.reduce((s,q)=>s+Number(q.aval||0),0);
-const valorPlanCuotas = cuotasAprob.reduce((s,q)=>s+Number(q.valor_cuota||0),0);
+    // Valor desembolsado = Valor Cuota total de créditos aprobados = Capital + Aval.
+    const capitalDesemb = cuotasAprob.reduce((s,q)=>s+Number(q.capital||0),0);
+    const avalDesemb = cuotasAprob.reduce((s,q)=>s+Number(q.aval||0),0);
+    const valorDesembolsado = cuotasAprob.reduce((s,q)=>s+Number(q.valor_cuota||0),0);
 
-const valorDesembolsado = capitalDesemb;
-
-    // Total recaudado de TODAS las cuotas
-    const totalRecaudado = cuotas.reduce((s,q)=>s+Number(q.cartera_recaudada||0),0);
+    // Recaudo para KPIs:
+    // Total recaudado solicitado = Capital Recaudado.
+    // Aval recaudado se muestra como KPI independiente.
     const totCapitalRec = cuotas.reduce((s,q)=>s+Number(q.capital_recaudado||0),0);
     const totAvalRec = cuotas.reduce((s,q)=>s+Number(q.aval_recaudado||0),0);
     const totIntMora = cuotas.reduce((s,q)=>s+Number(q.intereses_mora||0),0);
     const totHonorarios = cuotas.reduce((s,q)=>s+Number(q.honorarios_recaudados||0),0);
+    const totalRecaudado = totCapitalRec;
+    const totalRecaudoGeneral = totCapitalRec + totAvalRec + totIntMora + totHonorarios;
 
     // Cartera vencida
     const hoy = new Date(); hoy.setHours(0,0,0,0);
@@ -1228,16 +1291,21 @@ const valorDesembolsado = capitalDesemb;
     };
 
     const html = `
-      <div class="dash-grid-2">
+      <div class="dash-grid-3">
         <div class="kpi-grad kpi-blue">
           <div class="kpi-row"><span class="kpi-label">Valor desembolsado</span><div class="kpi-icon">💵</div></div>
           <div class="kpi-val">${fmtMoney(valorDesembolsado)}</div>
-         <div class="kpi-note">Suma Capital · ${aprobados.length} créditos aprobados</div>
+          <div class="kpi-note">Capital + Aval · ${aprobados.length} créditos aprobados</div>
         </div>
         <div class="kpi-grad kpi-green">
-          <div class="kpi-row"><span class="kpi-label">Total recaudado</span><div class="kpi-icon">📈</div></div>
+          <div class="kpi-row"><span class="kpi-label">Capital recaudado</span><div class="kpi-icon">📈</div></div>
           <div class="kpi-val">${fmtMoney(totalRecaudado)}</div>
-          <div class="kpi-note">${valorDesembolsado>0?((totalRecaudado/valorDesembolsado)*100).toFixed(1):0}% del valor desembolsado</div>
+          <div class="kpi-note">${capitalDesemb>0?((totalRecaudado/capitalDesemb)*100).toFixed(1):0}% del capital desembolsado</div>
+        </div>
+        <div class="kpi-grad kpi-emerald">
+          <div class="kpi-row"><span class="kpi-label">Aval recaudado</span><div class="kpi-icon">🛡️</div></div>
+          <div class="kpi-val">${fmtMoney(totAvalRec)}</div>
+          <div class="kpi-note">${avalDesemb>0?((totAvalRec/avalDesemb)*100).toFixed(1):0}% del aval desembolsado</div>
         </div>
       </div>
 
@@ -1310,14 +1378,14 @@ const valorDesembolsado = capitalDesemb;
 
       <div class="dash-card">
         <h3>Composición del recaudo</h3>
-        <div class="h-sub">Total ${fmtMoney(totalRecaudado)} · desde tus datos reales</div>
+        <div class="h-sub">Total ${fmtMoney(totalRecaudoGeneral)} · capital + aval + intereses + honorarios</div>
         <div style="display:grid;grid-template-columns:160px 1fr;gap:20px;align-items:center">
           <div style="position:relative;width:160px;height:160px"><canvas id="dash-donut"></canvas></div>
           <div style="display:flex;flex-direction:column;gap:8px;font-size:13px">
-            <div style="display:flex;justify-content:space-between"><span style="color:#475569"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#3b82f6;margin-right:8px"></span>Capital</span><span style="font-weight:600">${fmtMoney(totCapitalRec)} · ${totalRecaudado>0?((totCapitalRec/totalRecaudado)*100).toFixed(1):0}%</span></div>
-            <div style="display:flex;justify-content:space-between"><span style="color:#475569"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#10b981;margin-right:8px"></span>Aval</span><span style="font-weight:600">${fmtMoney(totAvalRec)} · ${totalRecaudado>0?((totAvalRec/totalRecaudado)*100).toFixed(1):0}%</span></div>
-            <div style="display:flex;justify-content:space-between"><span style="color:#475569"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#f59e0b;margin-right:8px"></span>Intereses mora</span><span style="font-weight:600">${fmtMoney(totIntMora)} · ${totalRecaudado>0?((totIntMora/totalRecaudado)*100).toFixed(1):0}%</span></div>
-            <div style="display:flex;justify-content:space-between"><span style="color:#475569"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#a78bfa;margin-right:8px"></span>Honorarios</span><span style="font-weight:600">${fmtMoney(totHonorarios)} · ${totalRecaudado>0?((totHonorarios/totalRecaudado)*100).toFixed(1):0}%</span></div>
+            <div style="display:flex;justify-content:space-between"><span style="color:#475569"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#3b82f6;margin-right:8px"></span>Capital</span><span style="font-weight:600">${fmtMoney(totCapitalRec)} · ${totalRecaudoGeneral>0?((totCapitalRec/totalRecaudoGeneral)*100).toFixed(1):0}%</span></div>
+            <div style="display:flex;justify-content:space-between"><span style="color:#475569"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#10b981;margin-right:8px"></span>Aval</span><span style="font-weight:600">${fmtMoney(totAvalRec)} · ${totalRecaudoGeneral>0?((totAvalRec/totalRecaudoGeneral)*100).toFixed(1):0}%</span></div>
+            <div style="display:flex;justify-content:space-between"><span style="color:#475569"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#f59e0b;margin-right:8px"></span>Intereses mora</span><span style="font-weight:600">${fmtMoney(totIntMora)} · ${totalRecaudoGeneral>0?((totIntMora/totalRecaudoGeneral)*100).toFixed(1):0}%</span></div>
+            <div style="display:flex;justify-content:space-between"><span style="color:#475569"><span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:#a78bfa;margin-right:8px"></span>Honorarios</span><span style="font-weight:600">${fmtMoney(totHonorarios)} · ${totalRecaudoGeneral>0?((totHonorarios/totalRecaudoGeneral)*100).toFixed(1):0}%</span></div>
           </div>
         </div>
       </div>
@@ -2363,4 +2431,6 @@ async function verCliente(id){
 
 </body>
 </html>
+
+
 
